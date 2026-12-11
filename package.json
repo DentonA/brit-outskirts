@@ -1,0 +1,7 @@
+{
+  "name": "brit-outskirts-local",
+  "private": true,
+  "type": "module",
+  "imports": { "#dungeon/*": "./src/dungeon/*" },
+  "scripts": { "test": "node --test" }
+}
