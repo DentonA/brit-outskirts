@@ -5,6 +5,7 @@ import { startInteraction, drawHUD, paintMarks } from "./play.ts";
 import { iconURL } from "./sprites.ts";
 import { bonuses, goods, type Item } from "./items.ts";
 import {
+  tooHeavy,
   bagCapacity,
   belongs,
   buy,
@@ -19,7 +20,7 @@ import {
   wearing,
 } from "./model.ts";
 import { gameState, advanceDay, currentSpot } from "./expedition.ts";
-import { addToPack, reinforce } from "./mining.ts";
+import { takePick, reinforce } from "./mining.ts";
 import { guardOwner, shaftPanel } from "./dungeon-ui.ts";
 import {
   raiseGuard,
@@ -315,8 +316,7 @@ function renderPanel() {
   if (view.modal === "merchant") {
     const spare = button("Купить кирку · 4 монеты", () => {
       if (state.money < 4) return;
-      state.money -= 4;
-      addToPack(state, "pick");
+      if (!takePick(state, "merchant")) return say(tooHeavy, false);
       changed("Куплена шахтёрская кирка.");
     });
     spare.disabled = state.money < 4;
@@ -344,7 +344,7 @@ function renderPanel() {
         if (buy(state)) {
           changed("Куплено: две кожи и нить.");
           tone(480, 0.08, 320);
-        }
+        } else say(tooHeavy, false);
       },
       "primary",
     );

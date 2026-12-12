@@ -1,7 +1,7 @@
 import { currentFloor } from "./dungeon/floor-state.ts";
 import type { Metal } from "./dungeon/types.ts";
-import { goods, type Item, type Kind, type Quality } from "./items.ts";
-import { belongs, makeItem, position, wearing, type GameState } from "./model.ts";
+import { goods, grams, type Item, type Kind, type Quality } from "./items.ts";
+import { canCarry, equip, belongs, makeItem, position, wearing, type GameState } from "./model.ts";
 export const miningSites = {
   mineExit: { x: 160, y: 412, name: "На поверхность" },
   copperVein: { x: 390, y: 350, name: "Медная жила" },
@@ -20,6 +20,20 @@ export function addToPack(s: GameState, kind: Kind, quality: Quality = 0) {
   position(s, item, "pack");
   return item;
 }
+export function takePick(s: GameState, source: "merchant" | "mine") {
+  if (!canCarry(s, grams.pick)) return false;
+  if (source === "merchant") {
+    if (s.money < 4) return false;
+    s.money -= 4;
+  } else {
+    if (s.mine.loanTaken) return false;
+    s.mine.loanTaken = true;
+  }
+  const pick = addToPack(s, "pick");
+  if (source === "mine") equip(s, pick);
+  return true;
+}
+
 export function weaponDamage(s: GameState) {
   const hand = belongs(s, "equipped").find((i) => goods[i.kind][2] === "hand");
   if (!hand) return 2;
@@ -37,9 +51,10 @@ export function miningRules(s: GameState, kind: Metal) {
 }
 export function extractOre(s: GameState, kind: Metal, precise: boolean) {
   if (miningRules(s, kind)) return 0;
+  const count = precise ? 2 : 1;
+  if (!canCarry(s, count * grams[kind])) return 0;
   oreStock(s)[kind]--;
   s.visited = true;
-  const count = precise ? 2 : 1;
   for (let n = 0; n < count; n++) addToPack(s, kind);
   return count;
 }

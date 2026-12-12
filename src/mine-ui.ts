@@ -4,12 +4,12 @@ import { enemyDelay } from "./play.ts";
 import { changed, openPanel } from "./ui.ts";
 import { iconURL } from "./sprites.ts";
 import { goods, type Kind } from "./items.ts";
-import { belongs, wearing, equip, itemName } from "./model.ts";
+import { tooHeavy, belongs, wearing, equip, itemName } from "./model.ts";
 import { currentFloor } from "./dungeon/floor-state.ts";
 import type { Metal } from "./dungeon/types.ts";
 import { depthTrail, travel } from "./dungeon-ui.ts";
 import {
-  addToPack,
+  takePick,
   smithOdds,
   forgeRecipes,
   extractOre,
@@ -89,8 +89,7 @@ export function veinPanel(panel: HTMLElement, kind: Metal) {
         el("p", "note", "У стены прислонена старая кирка."),
         toolButton("Поднять кирку", () => {
           if (state.mine.loanTaken) return;
-          state.mine.loanTaken = true;
-          equip(state, addToPack(state, "pick"));
+          if (!takePick(state, "mine")) return say(tooHeavy, false);
           changed("Подобрана шахтёрская кирка.");
         }),
       );
@@ -116,7 +115,7 @@ export function veinPanel(panel: HTMLElement, kind: Metal) {
     if (view.clock < view.nextOreStrike) return;
     const pos = swingPosition(),
       count = extractOre(state, kind, pos >= left && pos <= right);
-    if (!count) return;
+    if (!count) return say(tooHeavy, false);
     view.workStart = view.clock;
     view.nextOreStrike = view.clock + 0.24;
     tone(180, 0.13, count === 2 ? 610 : 300);

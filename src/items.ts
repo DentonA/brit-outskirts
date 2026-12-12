@@ -29,6 +29,18 @@ const catalog = {
 
 export type Kind = keyof typeof catalog;
 export const goods: Record<Kind, Definition> = catalog;
+// All gameplay calculations use integer grams.
+export const grams: Record<Kind, number> = {
+  knife: 350, machete: 1200, tunic: 450, vest: 850, shirt: 300, boots: 900,
+  pants: 500, scarf: 100, brooch: 50, mug: 250, leather: 400, thread: 50,
+  pouch: 300, thimble: 10, jade: 80, swift: 650, pick: 3000, copper: 1200,
+  iron: 1500, key: 50, clasp: 100, blade: 1400, lantern: 1000,
+};
+
+export function itemGrams(item: Item) {
+  return grams[item.kind] + (item.reinforced ? grams.clasp : 0);
+}
+
 export const bonuses: Partial<Record<Kind, string>> = {
   thimble: "В экипировке повышает шанс Perfect на 10 п. п.",
   jade: "В экипировке снижает урон от каждого удара на 2.",
