@@ -4,7 +4,15 @@ import { currentSpot } from "./expedition.ts";
 import { miningSites } from "./mining.ts";
 import { $ } from "./dom.ts";
 
-export const state = loadGame();
+const session = loadGame();
+export const state = session.state;
+const warning = $("#storage-warning");
+if (session.status !== "ready") {
+  warning.hidden = false;
+  warning.textContent = session.status === "invalid"
+    ? "Сохранение не удалось прочитать. Оригинал сохранён. Прогресс этой сессии временный. Чтобы заменить запись, выбери «Начать заново» в меню «?»."
+    : "Хранилище недоступно. Прогресс этой сессии временный.";
+}
 export type Sites = Record<string, Position & { name: string }>;
 interface Actor extends Position {
   hp: number;
@@ -70,7 +78,15 @@ export const view: ViewModel = {
   lastEnemyHit: 0,
 };
 export function save() {
-  if (!storeGame(state)) $("#latest").textContent = "Не удалось записать прогресс в этом браузере.";
+  if (session.status === "invalid") return;
+  if (session.status === "unavailable" || !storeGame(state)) {
+    const message = "Не удалось записать прогресс в этом браузере.";
+    $("#latest").textContent = message;
+    warning.textContent = message;
+    warning.hidden = false;
+  } else {
+    warning.hidden = true;
+  }
 }
 let noticeTimer: number | undefined;
 let ac: AudioContext | null = null;

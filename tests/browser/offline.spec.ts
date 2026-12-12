@@ -58,3 +58,28 @@ test("SAVE-02 · blocked storage shows a warning and leaves the game playable", 
   await page.getByRole("button", { name: "Спуститься на этаж 1" }).click();
   await expect(page.locator("#place")).toHaveText("Штольня · этаж 1");
 });
+
+test("SAVE-03 · protect unreadable data until the player confirms a reset", async ({ page }) => {
+  const url = "http://game.test/";
+  await page.route(url, (route) => route.fulfill({ path: bundle, contentType: "text/html; charset=utf-8" }));
+  await page.route(url + "seed", (route) => route.fulfill({ contentType: "text/html", body: "<html></html>" }));
+  await page.goto(url + "seed");
+  const bad = '{"version":1,"dungeon":{"version":1},"items":[]}';
+  const key = "brit-outskirts-ts-v1";
+  await page.evaluate(([k, value]) => localStorage.setItem(k, value), [key, bad]);
+  await page.goto(url);
+  await expect(page.getByRole("alert")).toContainText("Оригинал сохранён");
+  await page.getByRole("button", { name: "Старая штольня" }).click();
+  await expect(page.locator("#place")).toHaveText("Старая штольня", { timeout: 15_000 });
+  await page.reload();
+  await expect(page.getByRole("alert")).toBeVisible();
+  expect(await page.evaluate((k) => localStorage.getItem(k), key)).toEqual(bad);
+  await page.getByRole("button", { name: "Управление" }).click();
+  await page.getByRole("button", { name: "Начать заново" }).click();
+  await Promise.all([
+    page.waitForEvent("load"),
+    page.getByRole("button", { name: "Новая игра" }).click(),
+  ]);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  expect(await page.evaluate((k) => JSON.parse(localStorage.getItem(k)!).day, key)).toEqual(1);
+});

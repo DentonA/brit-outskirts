@@ -1,24 +1,25 @@
 import { gameState } from "./expedition.ts";
 import type { GameState } from "./model.ts";
+import { decodeSave } from "./save-schema.ts";
 
-const storage = "brit-outskirts-ts-v1";
+export const storageKey = "brit-outskirts-ts-v1";
+export type StorageStatus = "ready" | "invalid" | "unavailable";
 
-export function loadGame(): GameState {
+export function loadGame(): { state: GameState; status: StorageStatus } {
   try {
-    const raw = localStorage.getItem(storage);
-    if (raw) {
-      const saved: GameState = JSON.parse(raw);
-      if (saved?.version === 1 && saved.dungeon?.version === 1 && Array.isArray(saved.items)) return saved;
-    }
+    const raw = localStorage.getItem(storageKey);
+    if (raw === null) return { state: gameState(), status: "ready" };
+    const state = decodeSave(raw);
+    if (state) return { state, status: "ready" };
+    return { state: gameState(), status: "invalid" };
   } catch {
-    // Local files can run without access to browser storage.
+    return { state: gameState(), status: "unavailable" };
   }
-  return gameState();
 }
 
 export function storeGame(state: GameState): boolean {
   try {
-    localStorage.setItem(storage, JSON.stringify(state));
+    localStorage.setItem(storageKey, JSON.stringify(state));
     return true;
   } catch {
     return false;
