@@ -1,0 +1,48 @@
+name: Game quality
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quality-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - run: npx vite build
+      - name: Check committed offline bundle
+        run: |
+          git ls-files --error-unmatch dist/index.html
+          git diff --quiet -- dist/index.html || {
+            echo "::error file=dist/index.html::Run npm run build and commit dist/index.html."
+            exit 1
+          }
+      - run: npx playwright install --with-deps chromium --only-shell
+      - run: npm run test:browser
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-diagnostics
+          path: test-results/
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Check fault detection on demand
+        if: github.event_name == 'workflow_dispatch'
+        run: npm run probe
