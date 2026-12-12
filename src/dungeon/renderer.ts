@@ -1,16 +1,31 @@
-import { TUNNEL_RADIUS } from "#dungeon/generator.js";
-import { randomStream } from "#dungeon/seed.js";
+import type { Floor, Metal } from "./types.ts";
+import { TUNNEL_RADIUS } from "./generator.ts";
+import { randomStream } from "./seed.ts";
+
+type Context = CanvasRenderingContext2D;
+type Point = [number, number];
+
+interface MineArt {
+  background(c: Context, seed: number): void;
+  rail(c: Context, points: Point[]): void;
+  stone(c: Context, x: number, y: number): void;
+  wagon(c: Context, x: number, y: number): void;
+  lantern(c: Context, x: number, y: number): void;
+  vein(c: Context, x: number, y: number, kind: Metal): void;
+  frame(c: Context, x: number, y: number, width: number, height: number): void;
+}
 
 // All geometry comes from the generator. Decorative rolls use their own stream.
-export function paintDepth(canvas, floor, art) {
+export function paintDepth(canvas: HTMLCanvasElement, floor: Floor, art: MineArt) {
   const c = canvas.getContext("2d");
+  if (!c) throw new Error("Canvas 2D unavailable");
   const { rooms, edges, sites } = floor.layout;
   const random = randomStream(floor.seed ^ 0x85ebca6b);
-  const position = index => [rooms[index].x, rooms[index].y];
+  const position = (index: number): Point => [rooms[index].x, rooms[index].y];
   c.save();
   art.background(c, floor.seed);
 
-  function tunnelShape(extra, offset) {
+  function tunnelShape(extra: number, offset: number) {
     const path = new Path2D();
     for (const { x, y, radius } of rooms) {
       path.moveTo(x + radius + extra, y + offset);
@@ -18,7 +33,8 @@ export function paintDepth(canvas, floor, art) {
       path.closePath();
     }
     for (const [a, b] of edges) {
-      const [x, y] = position(a), [endX, endY] = position(b);
+      const [x, y] = position(a),
+        [endX, endY] = position(b);
       const angle = Math.atan2(endY - y, endX - x);
       const dx = Math.sin(angle) * (TUNNEL_RADIUS + extra);
       const dy = -Math.cos(angle) * (TUNNEL_RADIUS + extra);
@@ -31,7 +47,11 @@ export function paintDepth(canvas, floor, art) {
     return path;
   }
 
-  for (const [extra, offset, color] of [[6,-18,"#596161"],[5,-15,"#393e40"],[3,4,"#252b2a"]]) {
+  for (const [extra, offset, color] of [
+    [6, -18, "#596161"],
+    [5, -15, "#393e40"],
+    [3, 4, "#252b2a"],
+  ] as const) {
     c.fillStyle = color;
     c.fill(tunnelShape(extra, offset));
   }
@@ -53,7 +73,8 @@ export function paintDepth(canvas, floor, art) {
       art.stone(c, x + Math.cos(angle) * radius, y + Math.sin(angle) * radius * 0.7);
     }
     if (!Object.values(sites).includes(i) && random() < 0.6) art.wagon(c, x + 20, y);
-    const lx = x - 48, ly = y - 18;
+    const lx = x - 48,
+      ly = y - 18;
     art.lantern(c, lx, ly);
     const halo = c.createRadialGradient(lx, ly, 0, lx, ly, 65);
     halo.addColorStop(0, "#ffc25961");
@@ -63,7 +84,7 @@ export function paintDepth(canvas, floor, art) {
   }
   art.vein(c, ...position(sites.copperVein), "copper");
   art.vein(c, ...position(sites.ironVein), "iron");
-  for (const site of ["up", "down"]) {
+  for (const site of ["up", "down"] as const) {
     if (sites[site] === undefined) continue;
     const [x, y] = position(sites[site]);
     art.frame(c, x, y, 52, 33);

@@ -1,13 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { floorSeed } from "#dungeon/seed.js";
-import { MAX_DEPTH, generateFloor, isOpen } from "#dungeon/generator.js";
-import { createDungeon, currentFloor, takeStairs, replenish } from "#dungeon/floor-state.js";
-import { anchorLimit, anchorFloor, releaseAnchor } from "#dungeon/anchors.js";
-import { blueprint, buildLift, destinations, liftReach, ride } from "#dungeon/elevator.js";
+import { floorSeed } from "../src/dungeon/seed.ts";
+import { MAX_DEPTH, generateFloor, isOpen } from "../src/dungeon/generator.ts";
+import { createDungeon, currentFloor, takeStairs, replenish } from "../src/dungeon/floor-state.ts";
+import { anchorLimit, anchorFloor, releaseAnchor } from "../src/dungeon/anchors.ts";
+import { blueprint, buildLift, destinations, liftReach, ride } from "../src/dungeon/elevator.ts";
 
-function stock(copper, iron) {
-  const materials = (kind, count) => Array.from({ length: count }, () => ({ kind, owner: "pack" }));
+function stock(copper: number, iron: number) {
+  const materials = (kind: string, count: number) =>
+    Array.from({ length: count }, () => ({ kind, owner: "pack" }));
   return [...materials("copper", copper), ...materials("iron", iron)];
 }
 
@@ -35,10 +36,11 @@ test("3,000 layouts have distinct sites, connected rooms and traversable tunnel 
       for (const [a, b] of edges) {
         assert.ok(reached.has(a));
         reached.add(b);
-        const start = rooms[a], end = rooms[b];
+        const start = rooms[a],
+          end = rooms[b];
         for (let i = 0; i <= 50; i++) {
-          const x = start.x + (end.x - start.x) * i / 50;
-          const y = start.y + (end.y - start.y) * i / 50;
+          const x = start.x + ((end.x - start.x) * i) / 50;
+          const y = start.y + ((end.y - start.y) * i) / 50;
           assert.ok(isOpen(layout, Math.round(x / 8) * 8, Math.round(y / 8) * 8));
         }
       }
@@ -51,7 +53,7 @@ test("3,000 layouts have distinct sites, connected rooms and traversable tunnel 
 test("stairs reject invalid directions and depth without changing the save", () => {
   const d = createDungeon(99);
   assert.throws(() => takeStairs(d, "up"), RangeError);
-  assert.throws(() => takeStairs(d, "bad"));
+  assert.throws(() => Reflect.apply(takeStairs, undefined, [d, "bad"]));
   for (let i = 1; i <= MAX_DEPTH; i++) {
     takeStairs(d, "down");
     assert.equal(anchorLimit(d), 1 + Math.floor(i / 5));
@@ -106,12 +108,12 @@ test("hydration and overnight replenishment keep the layout and defeated guard",
   one.guard.hp = 0;
   anchorFloor(d);
   one.ore.iron = 0;
-  const restored = JSON.parse(JSON.stringify(d));
+  const restored: ReturnType<typeof createDungeon> = JSON.parse(JSON.stringify(d));
   assert.deepEqual(currentFloor(restored), one);
   replenish(restored);
-  assert.equal(currentFloor(restored).ore.iron, one.capacity.iron);
-  assert.equal(currentFloor(restored).guard.hp, 0);
-  assert.deepEqual(currentFloor(restored).layout, one.layout);
+  assert.equal(currentFloor(restored)?.ore.iron, one.capacity.iron);
+  assert.equal(currentFloor(restored)?.guard.hp, 0);
+  assert.deepEqual(currentFloor(restored)?.layout, one.layout);
 });
 
 test("failed purchase is atomic, lift only uses pack and respects all tiers", () => {
@@ -127,7 +129,7 @@ test("failed purchase is atomic, lift only uses pack and respects all tiers", ()
     assert.ok(buildLift(d, items));
     assert.equal(liftReach(d), reach);
   }
-  assert.ok(items.every(item => item.owner === "used"));
+  assert.ok(items.every((item) => item.owner === "used"));
   assert.equal(blueprint(d), null);
   assert.equal(buildLift(d, items), false);
 });
@@ -144,7 +146,7 @@ test("station costs iron, survives reload and loses access on release", () => {
   assert.ok(buildLift(d, items));
   assert.equal(buildLift(d, items), false);
   assert.ok(ride(d, 0));
-  const restored = JSON.parse(JSON.stringify(d));
+  const restored: ReturnType<typeof createDungeon> = JSON.parse(JSON.stringify(d));
   assert.deepEqual(destinations(restored), [1]);
   assert.equal(ride(restored, 2), false);
   assert.ok(ride(restored, 1));
@@ -160,7 +162,9 @@ test("no station beyond lift reach, upgrade opens construction", () => {
   const items = stock(6, 6);
   buildLift(d, items);
   for (let i = 0; i < 6; i++) takeStairs(d, "down");
-  currentFloor(d).guard.hp = 0;
+  const floor = currentFloor(d);
+  assert.ok(floor);
+  floor.guard.hp = 0;
   anchorFloor(d);
   assert.equal(buildLift(d, items), false);
   while (d.depth) takeStairs(d, "up");

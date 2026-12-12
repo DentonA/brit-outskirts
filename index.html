@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="theme-color" content="#191c18" />
+    <title>Окраина Брита · Одиночная RPG</title>
+    <link rel="stylesheet" href="/src/game.css" />
+  </head>
+  <body>
+    <main id="shell">
+      <header>
+        <div class="brand">
+          <div class="sigil" aria-hidden="true">B</div>
+          <div>
+            <h1>Окраина Брита</h1>
+            <p>За юго-западными воротами</p>
+          </div>
+        </div>
+        <nav>
+          <button id="audio" aria-label="Включить звук" title="Звук">♫</button
+          ><button id="guide" title="Управление" aria-label="Управление">?</button>
+        </nav>
+      </header>
+      <div id="layout">
+        <section id="scene">
+          <div class="mapbar">
+            <span><i class="live"></i> Британния · <span id="day"></span></span
+            ><span id="place">Южный тракт</span>
+          </div>
+          <div id="view">
+            <div id="map">
+              <canvas id="world" width="960" height="580" aria-label="Игровая карта окраины Брита"></canvas>
+              <div id="marks"></div>
+            </div>
+          </div>
+          <div id="notice" role="status"></div>
+          <div id="overlay" hidden>
+            <div class="box-title">
+              <h2 id="modalTitle"></h2>
+              <button id="close" aria-label="Закрыть">×</button>
+            </div>
+            <div id="content"></div>
+          </div>
+          <div class="mapfoot">
+            <span>◇ &nbsp; Клик — идти или взаимодействовать</span><button id="labels">Подписи · вкл</button>
+          </div>
+        </section>
+        <aside>
+          <div class="character">
+            <small>ПЕРСОНАЖ</small>
+            <div class="hero">
+              <canvas id="portrait" width="52" height="55"></canvas>
+              <div>
+                <h2>Странник</h2>
+                <span id="hptext"></span>
+                <div class="meter"><div id="hpbar"></div></div>
+              </div>
+            </div>
+          </div>
+          <div class="tabs">
+            <button class="active" data-tab="pack">Рюкзак</button><button data-tab="equipped">Надето</button>
+          </div>
+          <div id="bagarea"></div>
+          <button id="listToggle" hidden>Список</button>
+          <div id="actions"></div>
+          <div id="trail"></div>
+          <div class="summary">
+            <div><span>Монеты</span><b id="money"></b></div>
+            <div><span>Шитьё</span><b id="skill"></b></div>
+          </div>
+        </aside>
+      </div>
+      <footer>
+        <div><small>ПУТЕВОЙ ЖУРНАЛ</small><span id="latest"></span></div>
+        <button id="journal">Журнал</button>
+      </footer>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
