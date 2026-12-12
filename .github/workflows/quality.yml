@@ -2,8 +2,10 @@ name: Game quality
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, 'codex/**']
   workflow_dispatch:
+  schedule:
+    - cron: '17 6 * * 1'
 
 permissions:
   contents: read
@@ -12,10 +14,14 @@ concurrency:
   group: quality-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  PACT_DO_NOT_TRACK: 'true'
+  SCARF_ANALYTICS: 'false'
+
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
@@ -24,8 +30,14 @@ jobs:
         with:
           node-version: 24
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            qa/package-lock.json
       - run: npm ci
+      - run: npm ci --prefix qa --ignore-scripts
       - run: npm run check
+      - run: npm run test:contracts
+      - run: npm run probe
       - run: npx vite build
       - name: Check committed offline bundle
         run: |
@@ -37,12 +49,36 @@ jobs:
       - run: npx playwright install --with-deps chromium --only-shell
       - run: npm run test:browser
       - uses: actions/upload-artifact@v4
-        if: failure()
+        if: always()
         with:
-          name: playwright-diagnostics
+          name: browser-evidence
           path: test-results/
-          if-no-files-found: ignore
+          if-no-files-found: warn
           retention-days: 7
-      - name: Check fault detection on demand
-        if: github.event_name == 'workflow_dispatch'
-        run: npm run probe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: brit-outskirts-offline
+          path: dist/index.html
+          if-no-files-found: error
+          retention-days: 14
+
+  observability:
+    needs: verify
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          name: browser-evidence
+          path: test-results
+      - run: bash scripts/check-observability.sh
+      - if: always()
+        run: docker compose -f observability/compose.yaml down
