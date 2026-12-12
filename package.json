@@ -14,7 +14,10 @@
     "check": "npm run typecheck && npm test",
     "test:browser": "playwright test",
     "verify": "npm run check && vite build && npm run test:browser",
-    "probe": "node --import tsx scripts/probe.ts"
+    "probe": "node --import tsx scripts/probe.ts",
+    "qa:serve": "node --import tsx scripts/serve.ts",
+    "qa:openapi": "node --import tsx scripts/openapi.ts",
+    "test:contracts": "npm --prefix qa test"
   },
   "devDependencies": {
     "@playwright/test": "1.66.0",
