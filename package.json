@@ -10,9 +10,14 @@
     "typecheck": "tsc --noEmit",
     "test": "node --import tsx --test tests/*.test.ts",
     "build": "npm run typecheck && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "check": "npm run typecheck && npm test",
+    "test:browser": "playwright test",
+    "verify": "npm run check && vite build && npm run test:browser",
+    "probe": "node --import tsx scripts/probe.ts"
   },
   "devDependencies": {
+    "@playwright/test": "1.66.0",
     "@types/node": "22.20.8",
     "tsx": "4.23.15",
     "typescript": "5.9.3",
