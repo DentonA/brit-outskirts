@@ -1,0 +1,17 @@
+services:
+  lgtm:
+    image: grafana/otel-lgtm:0.43.0
+    ports:
+      - "127.0.0.1:3000:3000"
+      - "127.0.0.1:4318:4318"
+    environment:
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /otel-lgtm/grafana/conf/provisioning/dashboards/custom/brit.json
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+    volumes:
+      - ./brit.json:/otel-lgtm/grafana/conf/provisioning/dashboards/custom/brit.json:ro
+      - ./provider.yaml:/otel-lgtm/grafana/conf/provisioning/dashboards/brit.yaml:ro
+    healthcheck:
+      test: ["CMD", "test", "-f", "/tmp/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 36

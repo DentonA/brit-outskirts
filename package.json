@@ -17,7 +17,8 @@
     "probe": "node --import tsx scripts/probe.ts",
     "qa:serve": "node --import tsx scripts/serve.ts",
     "qa:openapi": "node --import tsx scripts/openapi.ts",
-    "test:contracts": "npm --prefix qa test"
+    "test:contracts": "npm --prefix qa test",
+    "qa:observe": "node --import tsx scripts/observe.ts"
   },
   "devDependencies": {
     "@playwright/test": "1.66.0",

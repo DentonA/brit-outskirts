@@ -1,0 +1,45 @@
+{
+  "title": "Окраина Брита · Проверки в Chromium",
+  "uid": "brit-quality",
+  "schemaVersion": 39,
+  "time": { "from": "now-6h", "to": "now" },
+  "refresh": "10s",
+  "panels": [
+    {
+      "id": 1, "type": "stat", "title": "Последний прогон",
+      "gridPos": { "x": 0, "y": 0, "w": 8, "h": 5 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "refId": "A", "expr": "last_over_time(brit_run_ok[$__range])", "instant": true }],
+      "fieldConfig": { "defaults": { "mappings": [{ "type": "value", "options": {
+        "0": { "text": "Ошибка", "color": "red" }, "1": { "text": "Пройден", "color": "green" }
+      }}] }, "overrides": [] }
+    },
+    {
+      "id": 2, "type": "stat", "title": "Размер HTML",
+      "gridPos": { "x": 8, "y": 0, "w": 8, "h": 5 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "refId": "A", "expr": "last_over_time(brit_bundle_bytes[$__range])", "instant": true }],
+      "fieldConfig": { "defaults": { "unit": "bytes" }, "overrides": [] }
+    },
+    {
+      "id": 3, "type": "stat", "title": "Время прогона",
+      "gridPos": { "x": 16, "y": 0, "w": 8, "h": 5 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "refId": "A", "expr": "last_over_time(brit_run_seconds[$__range])", "instant": true }],
+      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] }
+    },
+    {
+      "id": 4, "type": "timeseries", "title": "Время каждого сценария",
+      "gridPos": { "x": 0, "y": 5, "w": 12, "h": 10 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "refId": "A", "expr": "brit_case_seconds", "legendFormat": "{{scenario}}" }],
+      "fieldConfig": { "defaults": { "unit": "s", "custom": { "showPoints": "always" } }, "overrides": [] }
+    },
+    {
+      "id": 5, "type": "logs", "title": "Сценарии и результаты",
+      "gridPos": { "x": 12, "y": 5, "w": 12, "h": 10 },
+      "datasource": { "type": "loki", "uid": "loki" },
+      "targets": [{ "refId": "A", "expr": "{service_name=\"brit-quality\"}" }]
+    }
+  ]
+}
