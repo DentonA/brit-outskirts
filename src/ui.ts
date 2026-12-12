@@ -1,3 +1,4 @@
+import { storeGame } from "./save.ts";
 import { state, view, resetActors, save, say, tone } from "./session.ts";
 import { $, el, button } from "./dom.ts";
 import { startInteraction, drawHUD, paintMarks } from "./play.ts";
@@ -434,8 +435,13 @@ function renderPanel() {
   c.append(guide);
 }
 function resetGame() {
-  Object.assign(state, gameState());
-  save();
+  const fresh = gameState();
+  if (!storeGame(fresh)) {
+    say("Не удалось начать заново. Проверь доступ к хранилищу.", false);
+    return;
+  }
+  // The visibilitychange autosave during reload must also see the new game.
+  Object.assign(state, fresh);
   location.reload();
 }
 function restUntilMorning() {

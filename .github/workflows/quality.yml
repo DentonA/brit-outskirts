@@ -1,0 +1,85 @@
+name: Game quality
+on:
+  pull_request:
+  push:
+    branches: [main, 'codex/**']
+  workflow_dispatch:
+  schedule:
+    - cron: '17 6 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quality-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PACT_DO_NOT_TRACK: 'true'
+  SCARF_ANALYTICS: 'false'
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            qa/package-lock.json
+      - run: npm ci
+      - run: npm ci --prefix qa --ignore-scripts
+      - run: npm run check
+      - run: npm run test:contracts
+      - run: npm run probe
+      - run: npx vite build
+      - name: Check committed offline bundle
+        run: |
+          git ls-files --error-unmatch dist/index.html
+          git diff --quiet -- dist/index.html || {
+            echo "::error file=dist/index.html::Run npm run build and commit dist/index.html."
+            exit 1
+          }
+      - run: npx playwright install --with-deps chromium --only-shell
+      - run: npm run test:browser
+      - run: npm run evidence
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: always()
+        with:
+          name: browser-evidence
+          path: test-results/
+          if-no-files-found: warn
+          retention-days: 7
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: brit-outskirts-offline
+          path: dist/index.html
+          if-no-files-found: error
+          retention-days: 14
+
+  observability:
+    needs: verify
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+      - run: npm ci
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: browser-evidence
+          path: test-results
+      - run: bash scripts/check-observability.sh
+      - if: always()
+        run: docker compose -f observability/compose.yaml down

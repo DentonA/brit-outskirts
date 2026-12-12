@@ -1,0 +1,448 @@
+{
+  "version": 1,
+  "region": "mine",
+  "day": 1,
+  "visited": true,
+  "clue": false,
+  "found": false,
+  "mine": {
+    "smithing": 0,
+    "copper": 4,
+    "iron": 3,
+    "locker": false,
+    "loanTaken": false
+  },
+  "dungeon": {
+    "version": 1,
+    "rootSeed": 3946054112,
+    "sequence": 1,
+    "depth": 1,
+    "deepest": 1,
+    "floors": {
+      "1": {
+        "depth": 1,
+        "seed": 3257093645,
+        "layout": {
+          "rooms": [
+            {
+              "x": 130,
+              "y": 447,
+              "distance": 0,
+              "radius": 90
+            },
+            {
+              "x": 341,
+              "y": 466,
+              "distance": 1,
+              "radius": 81
+            },
+            {
+              "x": 376,
+              "y": 291,
+              "distance": 2,
+              "radius": 90
+            },
+            {
+              "x": 598,
+              "y": 455,
+              "distance": 2,
+              "radius": 82
+            },
+            {
+              "x": 134,
+              "y": 283,
+              "distance": 3,
+              "radius": 92
+            },
+            {
+              "x": 579,
+              "y": 282,
+              "distance": 3,
+              "radius": 89
+            },
+            {
+              "x": 137,
+              "y": 111,
+              "distance": 4,
+              "radius": 85
+            },
+            {
+              "x": 366,
+              "y": 126,
+              "distance": 5,
+              "radius": 86
+            },
+            {
+              "x": 585,
+              "y": 120,
+              "distance": 4,
+              "radius": 89
+            },
+            {
+              "x": 819,
+              "y": 294,
+              "distance": 4,
+              "radius": 87
+            },
+            {
+              "x": 827,
+              "y": 455,
+              "distance": 5,
+              "radius": 91
+            }
+          ],
+          "edges": [
+            [
+              0,
+              1
+            ],
+            [
+              1,
+              2
+            ],
+            [
+              1,
+              3
+            ],
+            [
+              2,
+              4
+            ],
+            [
+              3,
+              5
+            ],
+            [
+              4,
+              6
+            ],
+            [
+              6,
+              7
+            ],
+            [
+              5,
+              8
+            ],
+            [
+              5,
+              9
+            ],
+            [
+              9,
+              10
+            ]
+          ],
+          "sites": {
+            "up": 0,
+            "copperVein": 2,
+            "ironVein": 4,
+            "guard": 6,
+            "down": 7
+          }
+        },
+        "guard": {
+          "x": 137,
+          "y": 111,
+          "maxHp": 11,
+          "hp": 11,
+          "equipment": [
+            "knife",
+            "vest",
+            "pants",
+            "boots",
+            "scarf"
+          ]
+        },
+        "ore": {
+          "copper": 4,
+          "iron": 4
+        },
+        "capacity": {
+          "copper": 4,
+          "iron": 4
+        },
+        "anchored": false,
+        "station": false
+      }
+    },
+    "liftTier": 0
+  },
+  "next": 30,
+  "items": [
+    {
+      "id": 1,
+      "kind": "brooch",
+      "owner": "chest",
+      "x": 54,
+      "y": 49,
+      "q": 0,
+      "z": 1
+    },
+    {
+      "id": 2,
+      "kind": "leather",
+      "owner": "chest",
+      "x": 23,
+      "y": 66,
+      "q": 0,
+      "z": 2
+    },
+    {
+      "id": 3,
+      "kind": "leather",
+      "owner": "chest",
+      "x": 35,
+      "y": 72,
+      "q": 0,
+      "z": 3
+    },
+    {
+      "id": 4,
+      "kind": "thread",
+      "owner": "chest",
+      "x": 75,
+      "y": 36,
+      "q": 0,
+      "z": 4
+    },
+    {
+      "id": 5,
+      "kind": "mug",
+      "owner": "chest",
+      "x": 49,
+      "y": 44,
+      "q": 0,
+      "z": 5
+    },
+    {
+      "id": 6,
+      "kind": "knife",
+      "owner": "equipped",
+      "x": 0,
+      "y": 0,
+      "q": 0,
+      "z": 6
+    },
+    {
+      "id": 7,
+      "kind": "tunic",
+      "owner": "equipped",
+      "x": 0,
+      "y": 0,
+      "q": 0,
+      "z": 7
+    },
+    {
+      "id": 8,
+      "kind": "pants",
+      "owner": "equipped",
+      "x": 0,
+      "y": 0,
+      "q": 0,
+      "z": 8
+    },
+    {
+      "id": 9,
+      "kind": "boots",
+      "owner": "equipped",
+      "x": 0,
+      "y": 0,
+      "q": 0,
+      "z": 9
+    },
+    {
+      "id": 10,
+      "kind": "knife",
+      "owner": "scout",
+      "x": 18,
+      "y": 30,
+      "q": 0,
+      "z": 10
+    },
+    {
+      "id": 11,
+      "kind": "vest",
+      "owner": "scout",
+      "x": 49,
+      "y": 30,
+      "q": 0,
+      "z": 11
+    },
+    {
+      "id": 12,
+      "kind": "pants",
+      "owner": "scout",
+      "x": 80,
+      "y": 30,
+      "q": 0,
+      "z": 12
+    },
+    {
+      "id": 13,
+      "kind": "boots",
+      "owner": "scout",
+      "x": 18,
+      "y": 70,
+      "q": 0,
+      "z": 13
+    },
+    {
+      "id": 14,
+      "kind": "machete",
+      "owner": "raider",
+      "x": 18,
+      "y": 30,
+      "q": 0,
+      "z": 14
+    },
+    {
+      "id": 15,
+      "kind": "scarf",
+      "owner": "raider",
+      "x": 49,
+      "y": 30,
+      "q": 0,
+      "z": 15
+    },
+    {
+      "id": 16,
+      "kind": "shirt",
+      "owner": "raider",
+      "x": 80,
+      "y": 30,
+      "q": 0,
+      "z": 16
+    },
+    {
+      "id": 17,
+      "kind": "pants",
+      "owner": "raider",
+      "x": 18,
+      "y": 70,
+      "q": 0,
+      "z": 17
+    },
+    {
+      "id": 18,
+      "kind": "boots",
+      "owner": "raider",
+      "x": 49,
+      "y": 70,
+      "q": 0,
+      "z": 18
+    },
+    {
+      "id": 19,
+      "kind": "pick",
+      "owner": "foreman",
+      "x": 18,
+      "y": 30,
+      "q": 0,
+      "z": 19
+    },
+    {
+      "id": 20,
+      "kind": "scarf",
+      "owner": "foreman",
+      "x": 49,
+      "y": 30,
+      "q": 0,
+      "z": 20
+    },
+    {
+      "id": 21,
+      "kind": "vest",
+      "owner": "foreman",
+      "x": 80,
+      "y": 30,
+      "q": 0,
+      "z": 21
+    },
+    {
+      "id": 22,
+      "kind": "pants",
+      "owner": "foreman",
+      "x": 18,
+      "y": 70,
+      "q": 0,
+      "z": 22
+    },
+    {
+      "id": 23,
+      "kind": "boots",
+      "owner": "foreman",
+      "x": 49,
+      "y": 70,
+      "q": 0,
+      "z": 23
+    },
+    {
+      "id": 24,
+      "kind": "key",
+      "owner": "foreman",
+      "x": 80,
+      "y": 70,
+      "q": 0,
+      "z": 24
+    },
+    {
+      "id": 25,
+      "kind": "knife",
+      "owner": "guard:1",
+      "x": 18,
+      "y": 30,
+      "q": 0,
+      "z": 25
+    },
+    {
+      "id": 26,
+      "kind": "vest",
+      "owner": "guard:1",
+      "x": 49,
+      "y": 30,
+      "q": 0,
+      "z": 26
+    },
+    {
+      "id": 27,
+      "kind": "pants",
+      "owner": "guard:1",
+      "x": 80,
+      "y": 30,
+      "q": 0,
+      "z": 27
+    },
+    {
+      "id": 28,
+      "kind": "boots",
+      "owner": "guard:1",
+      "x": 18,
+      "y": 70,
+      "q": 0,
+      "z": 28
+    },
+    {
+      "id": 29,
+      "kind": "scarf",
+      "owner": "guard:1",
+      "x": 49,
+      "y": 70,
+      "q": 0,
+      "z": 29
+    }
+  ],
+  "money": 0,
+  "skill": 0,
+  "hp": 36,
+  "x": 130,
+  "y": 463,
+  "kills": {},
+  "log": [
+    "Ты вышел за юго-западные ворота.",
+    "Ты спустился в старую штольню.",
+    "Этаж 1 · выработка"
+  ],
+  "result": "",
+  "z": 29
+}

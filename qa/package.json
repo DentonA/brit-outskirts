@@ -1,0 +1,11 @@
+{
+  "name": "brit-qa-contracts",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "tsc -p tsconfig.json && node --import tsx --test contract.test.ts"
+  },
+  "devDependencies": {
+    "@pact-foundation/pact": "17.1.4"
+  }
+}

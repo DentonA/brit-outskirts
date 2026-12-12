@@ -64,7 +64,7 @@ test("stairs reject invalid directions and depth without changing the save", () 
   assert.deepEqual(d, before);
 });
 
-test("up keeps a wound and remaining ore, down rerolls only the intervening floor", () => {
+test("DEPTH-01 · up keeps a wound and remaining ore, down rerolls only the intervening floor", () => {
   const d = createDungeon(2003);
   const one = takeStairs(d, "down");
   one.guard.hp = 0;

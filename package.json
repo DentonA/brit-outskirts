@@ -8,15 +8,29 @@
   "scripts": {
     "dev": "vite",
     "typecheck": "tsc --noEmit",
-    "test": "node --import tsx --test tests/*.test.ts",
+    "test": "node --import tsx --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=./scripts/rule-reporter.ts --test-reporter-destination=.node-rules.txt tests/*.test.ts",
     "build": "npm run typecheck && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "check": "npm run typecheck && npm test",
+    "test:browser": "playwright test",
+    "verify": "npm run check && vite build && npm run test:browser && npm run evidence",
+    "probe": "node --import tsx scripts/probe.ts",
+    "qa:serve": "node --import tsx scripts/serve.ts",
+    "qa:openapi": "node --import tsx scripts/openapi.ts",
+    "test:contracts": "npm --prefix qa test",
+    "qa:observe": "node --import tsx scripts/observe.ts",
+    "evidence": "node --import tsx scripts/evidence.ts",
+    "harness": "npm run verify && npm run test:contracts && npm run probe"
   },
   "devDependencies": {
+    "@playwright/test": "1.66.0",
     "@types/node": "22.20.8",
     "tsx": "4.23.15",
     "typescript": "5.9.3",
     "vite": "7.3.8",
     "vite-plugin-singlefile": "2.3.4"
+  },
+  "dependencies": {
+    "zod": "4.6.7"
   }
 }
