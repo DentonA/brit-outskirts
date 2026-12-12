@@ -6,7 +6,7 @@ compose=(docker compose -f observability/compose.yaml)
 node --import tsx scripts/serve.ts &
 server=$!
 trap 'kill "$server" 2>/dev/null || true' EXIT
-curl -fsS --retry 8 --retry-connrefused --retry-delay 1 http://127.0.0.1:9464/v1/quality >/dev/null
+curl -fs --retry 8 --retry-connrefused --retry-delay 1 http://127.0.0.1:9464/v1/quality >/dev/null
 npm run qa:observe
 base=http://127.0.0.1:3000/api
 for attempt in {1..30}; do
