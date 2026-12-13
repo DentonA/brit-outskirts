@@ -3,3 +3,5 @@ test-results/
 playwright-report/
 .probe-*/
 .node-rules.txt
+.stryker-tmp/
+reports/mutation/

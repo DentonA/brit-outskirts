@@ -1,5 +1,5 @@
 import type { Dungeon, Ore } from "./dungeon/types.ts";
-import { goods, type Kind, type Item, type Quality } from "./items.ts";
+import { goods, grams, itemGrams, type Kind, type Item, type Quality } from "./items.ts";
 
 export interface Position {
   x: number;
@@ -81,6 +81,32 @@ export function position(s: GameState, item: Item, owner: string, x?: number, y?
   }
   Object.assign(item, { owner, x, y, z: ++s.z });
 }
+export const carryLimit = 20000;
+export const tooHeavy = "Слишком тяжело. Освободи место по весу.";
+
+function carriedOwners(s: GameState) {
+  const owners = new Set(["pack", "equipped"]);
+  for (const i of s.items) {
+    if (i.kind === "pouch" && (i.owner === "pack" || i.owner === "equipped"))
+      owners.add("pocket-" + i.id);
+  }
+  return owners;
+}
+
+export function carriedGrams(s: GameState) {
+  const owners = carriedOwners(s);
+  return s.items.reduce((weight, i) => weight + (owners.has(i.owner) ? itemGrams(i) : 0), 0);
+}
+
+export function liftedGrams(s: GameState, item: Item) {
+  const contents = item.kind === "pouch" ? belongs(s, "pocket-" + item.id) : [];
+  return contents.reduce((weight, child) => weight + itemGrams(child), itemGrams(item));
+}
+
+export function canCarry(s: GameState, extraGrams: number) {
+  return extraGrams <= 0 || carriedGrams(s) + extraGrams <= carryLimit;
+}
+
 export function transfer(s: GameState, item: Item, owner: string, x?: number, y?: number) {
   if (owner.startsWith("guard:") && owner !== item.owner)
     return "Вещи в выработке могут пропасть. Оставь их в доме.";
@@ -95,6 +121,8 @@ export function transfer(s: GameState, item: Item, owner: string, x?: number, y?
       return "Сюда помещаются только мелкие вещи.";
     if (item.owner !== owner && belongs(s, owner).length >= bagCapacity(bag)) return "Сумка полна.";
   }
+  const owners = carriedOwners(s);
+  if (owners.has(owner) && !owners.has(item.owner) && !canCarry(s, liftedGrams(s, item))) return tooHeavy;
   if (item.owner !== owner && ["scout", "raider", "foreman", "cache"].includes(owner)) item.stored = true;
   position(s, item, owner, x, y);
   return "";
@@ -114,7 +142,7 @@ export function sell(s: GameState, item: Item) {
   return true;
 }
 export function buy(s: GameState) {
-  if (s.money < 6) return false;
+  if (s.money < 6 || !canCarry(s, 2 * grams.leather + grams.thread)) return false;
   s.money -= 6;
   for (const k of ["leather", "leather", "thread"] as const) {
     const item = makeItem(s, k, "stock");

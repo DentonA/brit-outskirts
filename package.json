@@ -20,15 +20,19 @@
     "test:contracts": "npm --prefix qa test",
     "qa:observe": "node --import tsx scripts/observe.ts",
     "evidence": "node --import tsx scripts/evidence.ts",
-    "harness": "npm run verify && npm run test:contracts && npm run probe"
+    "harness": "npm run verify && npm run test:contracts && npm run probe",
+    "test:mutation": "stryker run stryker.config.json"
   },
   "devDependencies": {
     "@playwright/test": "1.66.0",
+    "@stryker-mutator/core": "10.1.1",
+    "@stryker-mutator/vitest-runner": "10.1.1",
     "@types/node": "22.20.8",
     "tsx": "4.23.15",
     "typescript": "5.9.3",
     "vite": "7.3.8",
-    "vite-plugin-singlefile": "2.3.4"
+    "vite-plugin-singlefile": "2.3.4",
+    "vitest": "3.2.6"
   },
   "dependencies": {
     "zod": "4.6.7"

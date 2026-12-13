@@ -3,8 +3,12 @@ import { state, view, resetActors, save, say, tone } from "./session.ts";
 import { $, el, button } from "./dom.ts";
 import { startInteraction, drawHUD, paintMarks } from "./play.ts";
 import { iconURL } from "./sprites.ts";
-import { bonuses, goods, type Item } from "./items.ts";
+import { bonuses, goods, grams, type Item } from "./items.ts";
 import {
+  tooHeavy,
+  carriedGrams,
+  carryLimit,
+  liftedGrams,
   bagCapacity,
   belongs,
   buy,
@@ -19,7 +23,7 @@ import {
   wearing,
 } from "./model.ts";
 import { gameState, advanceDay, currentSpot } from "./expedition.ts";
-import { addToPack, reinforce } from "./mining.ts";
+import { takePick, reinforce } from "./mining.ts";
 import { guardOwner, shaftPanel } from "./dungeon-ui.ts";
 import {
   raiseGuard,
@@ -30,6 +34,13 @@ import {
   lockedPanel,
   recoverAtGate,
 } from "./mine-ui.ts";
+
+const kg = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
+const kilograms = (grams: number) => kg.format(grams / 1000);
+
+function itemWeightLabel(item: Item) {
+  return kilograms(liftedGrams(state, item)) + " кг";
+}
 
 let drag: { i: Item; ox: number; oy: number; ghost: HTMLImageElement | null; pid: number } | null = null;
 let lastTap: { time: number; id: number } | null = null;
@@ -43,7 +54,7 @@ function itemNode(i: Item) {
   const b = el("button", "item" + (i.id === view.selected ? " sel" : ""));
   b.type = "button";
   b.dataset.id = String(i.id);
-  b.title = itemName(i);
+  b.title = itemName(i) + " · " + itemWeightLabel(i);
   b.setAttribute("aria-label", itemName(i));
   b.style.left = i.x + "%";
   b.style.top = i.y + "%";
@@ -157,7 +168,7 @@ function renderActions() {
   const info =
     (i.kind === "blade" ? "Урон · " + [9, 11, 14][i.q] : bonuses[i.kind]) ||
     (i.kind === "pouch" ? "Вместимость · " + bagCapacity(i) : "");
-  div.append(el("div", "itemnote", [info, "Цена · " + price(i)].filter(Boolean).join("　")));
+  div.append(el("div", "itemnote", [info, "Вес · " + itemWeightLabel(i), "Цена · " + price(i)].filter(Boolean).join("　")));
   const opts = el("div", "act");
   if (i.owner === "equipped")
     opts.append(
@@ -209,7 +220,7 @@ function renderActions() {
 function equipment(owner = "equipped") {
   const box = el("div", "inventory-list");
   for (const i of belongs(state, owner)) {
-    const b = button(itemName(i), () => choose(i), "row");
+    const b = button(itemName(i) + " · " + itemWeightLabel(i), () => choose(i), "row");
     b.style.cssText = "width:100%;margin-bottom:3px;text-align:left";
     const img = new Image();
     img.src = iconURL(i.kind, i.q);
@@ -313,10 +324,9 @@ function renderPanel() {
     return;
   }
   if (view.modal === "merchant") {
-    const spare = button("Купить кирку · 4 монеты", () => {
+    const spare = button("Купить кирку · 4 монеты · " + kilograms(grams.pick) + " кг", () => {
       if (state.money < 4) return;
-      state.money -= 4;
-      addToPack(state, "pick");
+      if (!takePick(state, "merchant")) return say(tooHeavy, false);
       changed("Куплена шахтёрская кирка.");
     });
     spare.disabled = state.money < 4;
@@ -334,7 +344,7 @@ function renderPanel() {
           changed("Продано · " + itemName(i) + " (+" + price(i) + ")");
         } else say("Сначала опустоши сумку.", false);
       });
-      row.append(img, el("span", "", itemName(i)), b);
+      row.append(img, el("span", "", itemName(i) + " · " + itemWeightLabel(i)), b);
       c.append(row);
     }
     if (!items.length) c.append(el("p", "note", "Пока нечего продать."));
@@ -344,12 +354,12 @@ function renderPanel() {
         if (buy(state)) {
           changed("Куплено: две кожи и нить.");
           tone(480, 0.08, 320);
-        }
+        } else say(tooHeavy, false);
       },
       "primary",
     );
     b.disabled = state.money < 6;
-    c.append(b, el("p", "sub", "В комплекте две кожи и одна нить."));
+    c.append(b, el("p", "sub", "Две кожи и одна нить · " + kilograms(2 * grams.leather + grams.thread) + " кг."));
     return;
   }
   if (view.modal === "bench") {
@@ -421,6 +431,7 @@ function renderPanel() {
     "Клик по земле — идти. Клик по подписи — подойти. На фигурке врага второй клик начинает бой. Чтобы отойти, кликни по дороге.",
     "Вещи в сундуке можно сдвигать. Перетащи находку в рюкзак или забери двойным кликом. Выбери вещь, чтобы надеть её.",
     "Вернись к скупщику, чтобы продать добычу и восстановить здоровье. За соседним столом можно шить.",
+    "Экипировка и содержимое сумок входят в переносимый вес. Лишнее можно оставить в домашнем сундуке.",
     "Игра сохраняется в этом браузере. Esc закрывает окно.",
   ])
     guide.append(el("p", "", line));
@@ -481,6 +492,13 @@ function renderTrail() {
 let packList = false;
 export function drawUI() {
   drawHUD();
+  const weight = carriedGrams(state);
+  const remaining = carryLimit - weight;
+  const load = $("#carry-weight");
+  load.textContent = "Вес " + kilograms(weight) + " / " + kilograms(carryLimit) + " кг";
+  load.title = remaining >= 0 ? "Можно взять ещё " + kilograms(remaining) + " кг"
+    : "Перегруз " + kilograms(-remaining) + " кг. Часть вещей можно оставить в сундуке.";
+  load.classList.toggle("overweight", remaining < 0);
   renderTrail();
   const toggle = $("#listToggle");
   toggle.hidden = view.tab !== "pack" || !belongs(state, "pack").length;
