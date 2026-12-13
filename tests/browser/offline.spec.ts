@@ -107,3 +107,18 @@ test("SAVE-04 · open a pre-validation v1 save and persist the climb back upstai
   expect(after.dungeon.depth).toBe(0);
   expect(after.dungeon.floors[1]).toEqual(JSON.parse(legacy).dungeon.floors[1]);
 });
+
+test("WEIGHT-02 · picking up chest loot updates the weight beside the character", async ({ page }) => {
+  await page.goto(pathToFileURL(bundle).href);
+  const load = page.locator("#carry-weight");
+  await expect(load).toHaveText("Вес 2,2 / 20 кг");
+  await page.getByRole("button", { name: "Сундук", exact: true }).click();
+  const mug = page.getByRole("button", { name: "Оловянная кружка", exact: true });
+  await expect(mug).toHaveAttribute("title", /0,25 кг/, { timeout: 15_000 });
+  await mug.press("Enter");
+  await expect(page.locator("#actions")).toContainText("Вес · 0,25 кг");
+  await page.getByRole("button", { name: "В рюкзак", exact: true }).click();
+  await expect(load).toHaveText("Вес 2,45 / 20 кг");
+  await page.reload();
+  await expect(load).toHaveText("Вес 2,45 / 20 кг");
+});

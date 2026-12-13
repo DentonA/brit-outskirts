@@ -26,3 +26,6 @@
 .rich-zone,.swing-pointer,.windup i{position:absolute;height:100%;top:0}
 .rich-zone{background:#a88043}.swing-pointer{width:3px;background:#fff2c6}.windup i{left:0;background:#bd7956}
 .mark[data-target=mineGate],.mark[data-target=mineExit]{border-color:#b58d57;color:#ffdc91}
+
+#carry-weight{margin-top:5px;font-variant-numeric:tabular-nums}
+#carry-weight.overweight{color:#ffbf91}
