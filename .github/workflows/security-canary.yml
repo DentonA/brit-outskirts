@@ -1,0 +1,12 @@
+name: Security Canary
+
+on:
+  workflow_dispatch:
+
+jobs:
+  canary:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Canary
+        run: echo "Security canary"
