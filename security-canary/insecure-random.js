@@ -1,8 +1,7 @@
-// SECURITY CANARY — DO NOT DEPLOY
-
 export function generatePassword() {
-  const suffix = Math.random();
-  const password = "PlayerPassword" + suffix;
+  const bytes = crypto.getRandomValues(new Uint8Array(24));
 
-  return password;
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join(
+    "",
+  );
 }
