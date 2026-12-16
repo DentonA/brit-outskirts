@@ -87,3 +87,13 @@ test("accept a frozen L2 suite and reject added files", t => {
   writeFileSync(join(dir, "oracle.ts"), "export {};");
   assert.match(cli("verify", "WEIGHT").out, /FROZEN_BUNDLE_CHANGED/);
 });
+
+test("verify fails when a manifest has no executable tests", t => {
+  const { cwd, cli } = fixture(t);
+  rmSync(join(cwd, "tests/protected/WEIGHT.test.ts"));
+  const r = cli("verify", "WEIGHT");
+  assert.equal(r.status, 1, r.out);
+  assert.match(r.out, /NO_RESULTS/);
+  const record = JSON.parse(readFileSync(join(cwd, "test-results/evidence-WEIGHT.json"), "utf8"));
+  assert.equal(record.verdict, "FAIL");
+});

@@ -8,7 +8,7 @@ import { checkOutput } from "./import.ts";
 import { sha256 } from "../core/digest.ts";
 import { randomUUID } from "node:crypto";
 import { evaluateRun, parseRunLog, type Finding, type RunContext } from "../core/manifest-eval.ts";
-import type { EvidenceRecord } from "../core/evidence.ts";
+import { checkEvidence, type EvidenceRecord } from "../core/evidence.ts";
 import { headState, workingFiles } from "../profiles/git/changes.ts";
 import { scanTestSource } from "../profiles/typescript-node/static-scan.ts";
 import { digestOf, featureDigests, featureFiles, manifestFindings } from "../profiles/typescript-node/target.ts";
@@ -73,7 +73,7 @@ if (JSON.stringify(before) !== JSON.stringify(after)) findings.push({ code: "CHA
 const jsonl = runnable && existsSync(eventsPath) ? readFileSync(eventsPath, "utf8") : null;
 const log = parseRunLog(jsonl);
 if (runnable) findings.push(...evaluateRun(ctx, log));
-if (runnable) findings.push(...manifestFindings(ff, log));
+findings.push(...manifestFindings(ff, log));
 
 const counts: Record<string, number> = {};
 for (const t of log.tests) counts[t.status] = (counts[t.status] ?? 0) + 1;
@@ -91,6 +91,14 @@ const record: EvidenceRecord = {
   verdict: findings.length ? "FAIL" : "PASS",
   findings,
 };
+// Apply the consumer's consistency checks before publishing a PASS.
+if (record.verdict === "PASS") {
+  const checked = checkEvidence(record, { ...record.target, feature });
+  if (!checked.ok) {
+    record.verdict = "FAIL";
+    findings.push(...checked.problems);
+  }
+}
 mkdirSync("test-results", { recursive: true });
 writeFileSync(`test-results/evidence-${feature}.json`, JSON.stringify(record, null, 2) + "\n");
 
