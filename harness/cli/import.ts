@@ -1,4 +1,6 @@
-// npm run harness:import -- <package-dir> [--model <name/version>] [--isolation cooperative|container] [--replace]
+// npm run harness:import -- <package-dir> [--model <name/version>] [--isolation cooperative|container] [--replace] [--without-run-evidence]
+// A package with run evidence (isolated-run.audit.json + isolated-run.jsonl) is imported only if that run is VALID
+// on re-check. Without evidence the import stops unless --without-run-evidence is given (recorded as NO_RUN_EVIDENCE).
 // Imports a verifier's output from a Verification Context Package into tests/independent/<FEATURE>/ and
 // freezes it: provenance.json records the package digest, the audit summary and the digest of the
 // imported files. Later changes are detected by harness:verify (FROZEN_BUNDLE_CHANGED).
@@ -8,6 +10,7 @@ import ts from "typescript";
 import { bundleDigest, sha256 } from "../core/digest.ts";
 import { manifestSchema } from "../core/manifest-eval.ts";
 import type { ContextManifest } from "../profiles/typescript-node/context.ts";
+import { auditRun, runValidity, type RunRecord } from "./isolated.ts";
 
 export interface ImportProblem { file?: string; detail: string }
 
@@ -27,26 +30,42 @@ export function checkImports(file: string, source: string, lc: string): ImportPr
   return problems;
 }
 
-/** Fields of isolated-run.audit.json that provenance keeps (written by harness:isolated after an agent run). */
-export interface RunEvidence {
-  ok?: boolean; complete?: boolean; modelOk?: boolean; violations?: unknown[]; model?: string; effort?: string; maxMinutes?: number;
-  imageId?: string; promptSha256?: string; logSha256?: string; packageDigest?: string | null; sourceAccess?: boolean | null;
+/** isolated-run.audit.json as written by harness:isolated (recordRun) after an agent run. */
+export interface RunEvidence extends Partial<RunRecord> {
+  valid?: boolean; invalidReasons?: string[]; logSha256?: string;
+  audit?: { complete?: boolean; modelOk?: boolean; violations?: unknown[] };
 }
 
 /**
- * Package and run provenance; exported for the self-test. sourceAccess (group B vs C) and packageDigest are
- * always recorded. Run evidence, when present, must belong to this very package, otherwise the import stops.
+ * Package and run provenance; exported for the self-test.
+ * - sourceAccess (group B vs C) and packageDigest are always recorded.
+ * - Run evidence must belong to this package, its log must match logSha256, and its verdict must equal a fresh
+ *   re-audit of that log (runValidity). Only a VALID run is imported as an experiment result; an INVALID run
+ *   stops the import. Without evidence the import stops too, unless explicitly allowed (status NO_RUN_EVIDENCE).
  */
-export function packageProvenance(cm: ContextManifest, run?: { evidence: RunEvidence; sha256: string }) {
+export function packageProvenance(cm: ContextManifest, run?: { evidence: RunEvidence; sha256: string; log: string | null }, allowWithoutRun = false) {
   const pkg = { packageDigest: cm.packageDigest, sourceCommit: cm.sourceCommit, inputs: cm.files.length,
     sourceAccess: typeof cm.sourceAccess === "boolean" ? cm.sourceAccess : "UNKNOWN" };
-  if (!run) return { package: pkg, run: null };
+  if (!run) {
+    if (!allowWithoutRun) throw new Error("no run evidence (isolated-run.audit.json): an experiment result needs a recorded VALID run; --without-run-evidence imports it as NO_RUN_EVIDENCE");
+    return { package: pkg, runStatus: "NO_RUN_EVIDENCE" as const, run: null };
+  }
   const e = run.evidence;
   if (e.packageDigest !== cm.packageDigest) throw new Error(`run evidence is for package ${e.packageDigest ?? "(none)"}, not ${cm.packageDigest}`);
   if (e.sourceAccess !== cm.sourceAccess) throw new Error(`run evidence sourceAccess ${String(e.sourceAccess)} ≠ package ${String(cm.sourceAccess)}`);
-  return { package: pkg, run: { recordSha256: run.sha256, ok: e.ok, complete: e.complete, modelOk: e.modelOk,
-    violations: e.violations?.length ?? null, model: e.model, effort: e.effort, maxMinutes: e.maxMinutes, imageId: e.imageId,
-    promptSha256: e.promptSha256, logSha256: e.logSha256, packageDigest: e.packageDigest, sourceAccess: e.sourceAccess } };
+  if (run.log === null) throw new Error("isolated-run.jsonl missing: the run evidence cannot be re-checked");
+  if (sha256(run.log) !== e.logSha256) throw new Error("isolated-run.jsonl does not match logSha256 in the run evidence");
+  if (!e.model) throw new Error("run evidence has no model");
+  const audit = auditRun(run.log, e.model);
+  const v = runValidity({ status: e.status ?? null, signal: e.signal ?? null, spawnError: e.spawnError ?? null, timedOut: e.timedOut ?? false }, audit);
+  if (v.valid !== e.valid || JSON.stringify(v.invalidReasons) !== JSON.stringify(e.invalidReasons ?? null))
+    throw new Error(`run evidence verdict (${String(e.valid)}) does not match a re-audit of its log (${v.valid}: ${v.invalidReasons.join("; ") || "no reasons"})`);
+  if (!v.valid) throw new Error(`run is INVALID (${v.invalidReasons.join("; ")}): not imported as an experiment result`);
+  return { package: pkg, runStatus: "VALID" as const, run: { recordSha256: run.sha256, valid: v.valid, invalidReasons: v.invalidReasons,
+    status: e.status, signal: e.signal, spawnError: e.spawnError ?? null, timedOut: e.timedOut ?? false, durationMs: e.durationMs ?? null,
+    model: e.model, effort: e.effort, maxMinutes: e.maxMinutes, imageId: e.imageId, promptSha256: e.promptSha256, logSha256: e.logSha256,
+    packageDigest: e.packageDigest, sourceAccess: e.sourceAccess,
+    audit: { complete: audit.complete, modelOk: audit.modelOk, violations: audit.violations.length, toolCalls: audit.toolCalls } } };
 }
 
 export function checkOutput(dir: string, feature: string, frozen = false): { problems: ImportProblem[]; files: string[] } {
@@ -82,7 +101,7 @@ function main() {
   const args = process.argv.slice(2);
   const opt = (name: string) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
   const pkg = args.find((a, i) => !a.startsWith("--") && !["--model", "--isolation"].includes(args[i - 1] ?? ""));
-  if (!pkg) { console.error("usage: harness:import -- <package-dir> [--model m] [--isolation cooperative|container] [--replace]"); process.exit(2); }
+  if (!pkg) { console.error("usage: harness:import -- <package-dir> [--model m] [--isolation cooperative|container] [--replace] [--without-run-evidence]"); process.exit(2); }
 
   const cm = JSON.parse(readFileSync(join(pkg, "context-manifest.json"), "utf8")) as ContextManifest;
   if (cm.role !== "verifier") throw new Error(`package role is ${cm.role}, expected verifier`);
@@ -100,7 +119,9 @@ function main() {
   // Before anything is copied: run evidence, if any, must belong to this package.
   const runPath = join(pkg, "isolated-run.audit.json");
   const runBytes = existsSync(runPath) ? readFileSync(runPath) : undefined;
-  const prov = packageProvenance(cm, runBytes ? { evidence: JSON.parse(runBytes.toString("utf8")) as RunEvidence, sha256: sha256(runBytes) } : undefined);
+  const logPath = join(pkg, "isolated-run.jsonl");
+  const prov = packageProvenance(cm, runBytes ? { evidence: JSON.parse(runBytes.toString("utf8")) as RunEvidence, sha256: sha256(runBytes),
+    log: existsSync(logPath) ? readFileSync(logPath, "utf8") : null } : undefined, args.includes("--without-run-evidence"));
 
   const dest = `tests/independent/${cm.feature}`;
   if (existsSync(dest) && !args.includes("--replace")) throw new Error(`${dest} exists; use --replace (a re-freeze needs owner approval)`);
@@ -119,6 +140,7 @@ function main() {
     role: cm.role,
     importedAt: new Date().toISOString(),
     package: prov.package,
+    runStatus: prov.runStatus,
     run: prov.run,
     model: prov.run?.model ?? opt("--model") ?? "UNKNOWN",
     isolation: opt("--isolation") ?? "cooperative",

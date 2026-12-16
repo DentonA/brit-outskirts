@@ -26,11 +26,12 @@ const savedToken = process.env[TOKEN_VAR];
 let inspectId = AGENT_IMAGE_ID;
 let runLog = "";
 let onRun: (args: string[]) => void = () => {};
+let stubRunReply: { status: number | null; signal: string | null; error?: Error } = { status: 0, signal: null };
 let calls: string[][] = [];
 const stub = ((_cmd: string, args: string[]) => {
   calls.push(args);
   if (args[0] === "image" && args[1] === "inspect") return { status: 0, signal: null, stdout: inspectId + "\n", stderr: "", pid: 0, output: [] };
-  if (args[0] === "run") { onRun(args); return { status: 0, signal: null, stdout: runLog, stderr: "", pid: 0, output: [] }; }
+  if (args[0] === "run") { onRun(args); return { stdout: runLog, stderr: "", pid: 0, output: [], ...stubRunReply }; }
   return { status: 0, signal: null, stdout: "", stderr: "", pid: 0, output: [] };
 }) as unknown as typeof cp.spawnSync;
 (cp as { spawnSync: typeof cp.spawnSync }).spawnSync = stub;
@@ -145,17 +146,128 @@ test("REV-03 · run evidence records packageDigest, sourceAccess, prompt and log
   assert.equal(ev.maxMinutes, 30);
 });
 
+const cmOf = (sourceAccess?: boolean, packageDigest = "PKG-B") => ({ schema: 1, feature: "WEIGHT", role: "verifier", sourceCommit: "c0ffee", files: [], packageDigest, ...(sourceAccess === undefined ? {} : { sourceAccess }) }) as unknown as ContextManifest;
+const cleanLog = () => [init, asst(M), result()].join("\n");
+const sha = (s: string) => createHash("sha256").update(s).digest("hex");
+const validEvidence = (log: string): RunEvidence => ({ valid: true, invalidReasons: [], status: 0, signal: null, spawnError: null, timedOut: false,
+  packageDigest: "PKG-B", sourceAccess: true, model: M, effort: "high", imageId: AGENT_IMAGE_ID, logSha256: sha(log) });
+
 test("REV-03 · provenance keeps sourceAccess and packageDigest, and binds run evidence to the package", () => {
-  const cm = (sourceAccess?: boolean) => ({ schema: 1, feature: "WEIGHT", role: "verifier", sourceCommit: "c0ffee", files: [], packageDigest: "PKG-B", ...(sourceAccess === undefined ? {} : { sourceAccess }) }) as unknown as ContextManifest;
-  assert.equal(packageProvenance(cm(true)).package.sourceAccess, true);
-  assert.equal(packageProvenance(cm(false)).package.sourceAccess, false);
-  assert.equal(packageProvenance(cm()).package.sourceAccess, "UNKNOWN");
-  assert.equal(packageProvenance(cm(true)).package.packageDigest, "PKG-B");
-  const ev: RunEvidence = { ok: true, packageDigest: "PKG-B", sourceAccess: true, model: M, effort: "high", imageId: AGENT_IMAGE_ID };
-  const p = packageProvenance(cm(true), { evidence: ev, sha256: "abc" });
+  const allow = true;
+  assert.equal(packageProvenance(cmOf(true), undefined, allow).package.sourceAccess, true);
+  assert.equal(packageProvenance(cmOf(false), undefined, allow).package.sourceAccess, false);
+  assert.equal(packageProvenance(cmOf(), undefined, allow).package.sourceAccess, "UNKNOWN");
+  assert.equal(packageProvenance(cmOf(true), undefined, allow).package.packageDigest, "PKG-B");
+  const log = cleanLog(), ev = validEvidence(log);
+  const p = packageProvenance(cmOf(true), { evidence: ev, sha256: "abc", log });
   assert.equal(p.run?.packageDigest, "PKG-B"); assert.equal(p.run?.sourceAccess, true); assert.equal(p.run?.recordSha256, "abc");
-  assert.throws(() => packageProvenance(cm(true), { evidence: { ...ev, packageDigest: "OTHER" }, sha256: "abc" }), /not PKG-B/);
-  assert.throws(() => packageProvenance(cm(true), { evidence: { ...ev, sourceAccess: false }, sha256: "abc" }), /sourceAccess/);
+  assert.throws(() => packageProvenance(cmOf(true), { evidence: { ...ev, packageDigest: "OTHER" }, sha256: "abc", log }), /not PKG-B/);
+  assert.throws(() => packageProvenance(cmOf(true), { evidence: { ...ev, sourceAccess: false }, sha256: "abc", log }), /sourceAccess/);
+});
+
+// ── REV2-01 · npm/npx allowlist (second Codex review of 3d90932) ─────────────────────────────────────
+test("REV2-01 · negative: every npm/npx use other than the typecheck allowlist is a protocol violation", () => {
+  for (const c of ["npm install", "npm ci", "npm i -g tsx", "npm --silent test", "npm restart", "npm explore fast-check -- node x.js",
+    "npm pack", "npm run-script --silent test", "npm run typecheck && npm test", "npm run typecheckx", "npm run typecheck extra",
+    "npm", "npm --version", "npm ls", "npx --yes tsx x.ts", "npx -p typescript tsc", "npx", "cd out && npm i fast-check"]) {
+    assert.ok(executionAttempts(c).length > 0, c);
+  }
+});
+
+test("REV2-01 · positive: the typecheck allowlist is not flagged", () => {
+  for (const c of ["npm run typecheck", "npm run-script typecheck", "npm run typecheck -- --pretty false", "npx tsc --noEmit -p .", "tsc --noEmit", "cd /work && npm run typecheck"]) {
+    assert.deepEqual(executionAttempts(c), [], c);
+  }
+});
+
+// ── REV2-02 · one validity verdict per run ───────────────────────────────────────────────────────────
+type Reply = { status: number | null; signal: string | null; error?: Error };
+const runWith = (name: string, reply: Reply, log = cleanLog(), sourceAccess = false) => {
+  const pkg = weightPkg(name, sourceAccess);
+  inspectId = AGENT_IMAGE_ID; calls = []; runLog = log;
+  const saved = stubRunReply; stubRunReply = reply;
+  try { return { pkg, r: agent(pkg, sourceAccess ? promptB : promptC, okRun), ev: JSON.parse(readFileSync(join(pkg, "isolated-run.audit.json"), "utf8")) }; }
+  finally { stubRunReply = saved; }
+};
+const errOf = (code: string) => Object.assign(new Error(`spawnSync docker ${code}`), { code });
+
+test("REV2-02 · exit code, signal, spawn error and time limit each make the run INVALID even with a clean audit", () => {
+  const cases: [string, Reply, RegExp][] = [
+    ["exit1", { status: 1, signal: null }, /exit code 1/],
+    ["sigkill", { status: null, signal: "SIGKILL" }, /killed by SIGKILL/],
+    ["timeout", { status: null, signal: "SIGTERM", error: errOf("ETIMEDOUT") }, /time limit reached/],
+    ["enoent", { status: null, signal: null, error: errOf("ENOENT") }, /spawn error: ENOENT/],
+  ];
+  for (const [name, reply, reason] of cases) {
+    const { r, ev } = runWith("v-" + name, reply);
+    assert.equal(r.audit.ok, true, `${name}: the log itself is clean`);
+    assert.equal(r.valid, false, name);
+    assert.equal(ev.valid, false, name);
+    assert.ok(ev.invalidReasons.some((x: string) => reason.test(x)), `${name}: ${ev.invalidReasons}`);
+    assert.equal(typeof ev.durationMs, "number");
+  }
+  const t = runWith("v-timeout2", { status: null, signal: "SIGTERM", error: errOf("ETIMEDOUT") });
+  assert.equal(t.ev.timedOut, true);
+  assert.ok(calls.some((a) => a[0] === "kill"), "a timed-out container is killed");
+});
+
+test("REV2-02 · audit problems also make the run INVALID; a clean run is VALID", () => {
+  assert.equal(runWith("v-viol", { status: 0, signal: null }, [init, asst(M, "npm install"), result()].join("\n")).ev.valid, false);
+  assert.equal(runWith("v-model", { status: 0, signal: null }, [init, asst("claude-opus-4-6"), result({ "claude-opus-4-6": {} })].join("\n")).ev.valid, false);
+  assert.equal(runWith("v-incomplete", { status: 0, signal: null }, [init, asst(M)].join("\n")).ev.valid, false);
+  // Incomplete only (event after the result), model and tools fine: completeness alone must invalidate.
+  const late = runWith("v-late", { status: 0, signal: null }, [init, asst(M), result(), asst(M, "ls")].join("\n")).ev;
+  assert.equal(late.valid, false);
+  assert.deepEqual(late.invalidReasons, ["audit: run incomplete"]);
+  const ok = runWith("v-ok", { status: 0, signal: null });
+  assert.equal(ok.ev.valid, true); assert.deepEqual(ok.ev.invalidReasons, []);
+  assert.equal(ok.ev.spawnError, null); assert.equal(ok.ev.timedOut, false);
+  assert.ok(!calls.some((a) => a[0] === "kill"), "a clean run is not killed");
+});
+
+// ── REV2-03 · provenance re-checks the verdict; INVALID is never imported as a result ─────────────────
+test("REV2-03 · INVALID, tampered, mismatched or missing evidence stops the import", () => {
+  const log = cleanLog(), ev = validEvidence(log);
+  const p = packageProvenance(cmOf(true), { evidence: ev, sha256: "abc", log });
+  assert.equal(p.runStatus, "VALID"); assert.equal(p.run?.valid, true); assert.equal(p.run?.status, 0); assert.equal(p.run?.timedOut, false);
+  const bad = { ...ev, valid: false, status: 1, invalidReasons: ["exit code 1"] };
+  assert.throws(() => packageProvenance(cmOf(true), { evidence: bad, sha256: "abc", log }), /INVALID \(exit code 1\)/);
+  assert.throws(() => packageProvenance(cmOf(true), { evidence: { ...ev, status: 1 }, sha256: "abc", log }), /does not match a re-audit/, "verdict edited to VALID");
+  const violating = [init, asst(M, "npm install"), result()].join("\n");
+  assert.throws(() => packageProvenance(cmOf(true), { evidence: { ...ev, logSha256: sha(violating) }, sha256: "abc", log: violating }), /does not match a re-audit/);
+  assert.throws(() => packageProvenance(cmOf(true), { evidence: ev, sha256: "abc", log: log + "\n" }), /does not match logSha256/);
+  assert.throws(() => packageProvenance(cmOf(true), { evidence: ev, sha256: "abc", log: null }), /jsonl missing/);
+  const { valid: _v, ...noVerdict } = ev;
+  assert.throws(() => packageProvenance(cmOf(true), { evidence: noVerdict, sha256: "abc", log }), /does not match a re-audit/, "old evidence without a verdict");
+  assert.throws(() => packageProvenance(cmOf(true)), /no run evidence/);
+  assert.equal(packageProvenance(cmOf(true), undefined, true).runStatus, "NO_RUN_EVIDENCE");
+});
+
+test("REV2-04 · end to end: agent() → harness:import accepts a VALID run and refuses an INVALID one", () => {
+  // import.ts writes into tests/independent/<FEATURE> of its working directory, so it runs in a scratch copy root:
+  const run = (name: string, reply: Reply, extra: string[] = []) => {
+    const { pkg } = runWith(name, reply, cleanLog(), true);
+    mkdirSync(join(pkg, "out"), { recursive: true });
+    writeFileSync(join(pkg, "out", "manifest.json"), j({ schema: 1, feature: "WEIGHT", level: "L2", files: ["tests/independent/WEIGHT/*.test.ts"], cases: [{ id: "WEIGHT-01 · OBL-WEIGHT-1 · x", rule: "WEIGHT-01", obligation: "OBL-WEIGHT-1" }] }));
+    writeFileSync(join(pkg, "out", "a.test.ts"), 'import test from "node:test";\ntest("WEIGHT-01 · OBL-WEIGHT-1 · x", () => {});\n');
+    const cwd = join(root, name + "-cwd"); mkdirSync(cwd, { recursive: true });
+    const loader = new URL("../../node_modules/tsx/dist/loader.mjs", import.meta.url).href;
+    const r = realSpawnSync(process.execPath, ["--import", loader, join(process.cwd(), "harness/cli/import.ts"), pkg, ...extra], { cwd, encoding: "utf8" });
+    const provPath = join(cwd, "tests/independent/WEIGHT/provenance.json");
+    let prov: Record<string, any> | null = null;
+    try { prov = JSON.parse(readFileSync(provPath, "utf8")); } catch { /* not imported */ }
+    return { r, prov, copied: prov !== null };
+  };
+  const ok = run("e2e-ok", { status: 0, signal: null });
+  assert.equal(ok.r.status, 0, ok.r.stderr);
+  assert.equal(ok.prov?.runStatus, "VALID"); assert.equal(ok.prov?.run.valid, true); assert.equal(ok.prov?.package.sourceAccess, true);
+  assert.equal(ok.prov?.run.imageId, AGENT_IMAGE_ID); assert.equal(ok.prov?.model, M);
+  for (const [name, reply] of [["e2e-exit1", { status: 1, signal: null }], ["e2e-timeout", { status: null, signal: "SIGTERM", error: errOf("ETIMEDOUT") }]] as [string, Reply][]) {
+    const bad = run(name, reply);
+    assert.notEqual(bad.r.status, 0, name);
+    assert.match(bad.r.stderr, /run is INVALID/, name);
+    assert.equal(bad.copied, false, `${name}: nothing imported`);
+  }
 });
 
 // ── REV-04 · WEIGHT runs must match the prereg ────────────────────────────────────────────────────────
