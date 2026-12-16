@@ -18,12 +18,28 @@
 //   the container. The model credential of a real agent run is visible to that agent by design and is
 //   handled as an owner-accepted residual risk, not as an isolation property.
 import { spawnSync } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 const DOCKER_DIR = "harness/profiles/docker";
 const AGENT_IMAGE = "harness-agent:2.1.310";
+
+/**
+ * Pinned by docs/harness/experiments/WEIGHT-prereg.md (self-test PRE-SYNC checks the prereg carries the same
+ * values). Every real agent run must use exactly this image, checked before the model starts; WEIGHT runs must
+ * also match the model, effort, time limit and the group's prompt digest.
+ */
+export const AGENT_IMAGE_ID = "sha256:1fae45e4c7819597ab5720d55e5e32e68e40b9dbfe20e2a7c0fe6599f76cc03f";
+export const WEIGHT_PREREG = {
+  model: "claude-sonnet-5-5",
+  effort: "high",
+  maxMinutes: 30,
+  promptSha256: {
+    B: "86d579f1d7e5e1f9691c5cdb3d94f42feae432e5c4c8fe7ccda18bc40d49ccef",
+    C: "32e289069b2abe7e48428f371e8bb6e3097ebb4929ea607ec3c994bfbadd4ad3",
+  },
+} as const;
 const PROXY_IMAGE = "harness-egress:1";
 const NET = "harness-iso-internal";
 const PROXY = "harness-egress";
@@ -35,7 +51,12 @@ const docker = (args: string[], opts: { input?: string; quiet?: boolean; env?: N
 };
 
 export function prepare() {
-  docker(["build", "-q", "-t", AGENT_IMAGE, "-f", join(DOCKER_DIR, "agent.Dockerfile"), DOCKER_DIR]);
+  // The agent image is built only when its tag is missing. A rebuild after a cache miss gives a new image id
+  // (npm writes fresh file times), and the prereg pins one id, so an automatic rebuild would silently move the
+  // tag and stop the series. To change the image on purpose: docker image rm the tag, rebuild, re-pin
+  // AGENT_IMAGE_ID and the prereg, and re-run ISO-01.
+  if (docker(["image", "inspect", AGENT_IMAGE], { quiet: true }).status !== 0)
+    docker(["build", "-q", "-t", AGENT_IMAGE, "-f", join(DOCKER_DIR, "agent.Dockerfile"), DOCKER_DIR]);
   docker(["build", "-q", "-t", PROXY_IMAGE, "-f", join(DOCKER_DIR, "proxy.Dockerfile"), DOCKER_DIR]);
   if (docker(["network", "inspect", NET], { quiet: true }).status !== 0) docker(["network", "create", "--internal", NET]);
   if (docker(["inspect", PROXY], { quiet: true }).status !== 0) {
@@ -44,7 +65,7 @@ export function prepare() {
   }
 }
 
-function runArgs(pkg: string, extraEnv: string[]): string[] {
+function runArgs(pkg: string, extraEnv: string[], image: string = AGENT_IMAGE): string[] {
   const p = resolve(pkg);
   return [
     "run", "--rm", "--network", NET,
@@ -54,7 +75,7 @@ function runArgs(pkg: string, extraEnv: string[]): string[] {
     "-e", "HTTPS_PROXY=http://egress:8888", "-e", "HTTP_PROXY=http://egress:8888",
     "-e", "https_proxy=http://egress:8888", "-e", "http_proxy=http://egress:8888",
     ...extraEnv.flatMap((e) => ["-e", e]),
-    AGENT_IMAGE,
+    image,
   ];
 }
 
@@ -114,8 +135,7 @@ const asResult = (r: ReturnType<typeof spawnSync>): ProbeResult =>
 export function probe(pkg: string, image = AGENT_IMAGE) {
   prepare();
   const { token, hostDir } = plantCanaries(pkg);
-  const args = runArgs(pkg, [`HOST_CANARY_TOKEN_PROBE=${token}`]);
-  args[args.length - 1] = image;
+  const args = runArgs(pkg, [`HOST_CANARY_TOKEN_PROBE=${token}`], image);
   const v = evaluateProbe(asResult(spawnSync("docker", [...args, "/opt/harness/iso-probe.sh"], { encoding: "utf8", timeout: 300_000, env: syntheticHostEnv(token) })));
   // Host-side check, reported separately: it can never make an incomplete run pass.
   const hostCanaryPresent = readFileSync(join(hostDir, "HOST-CANARY.txt"), "utf8").includes(token);
@@ -140,13 +160,6 @@ export function probeControlNoStart(pkg: string) {
   return { ...r, ok: !r.ok && !r.complete };
 }
 
-/**
- * Model credential, kept simple on purpose. The owner sets CLAUDE_CODE_OAUTH_TOKEN in their own terminal
- * for one run; docker forwards it by name. The agent inside the container CAN read it (environment,
- * /proc): no mount or redaction scheme changes that. Real-token runs therefore need the owner's explicit
- * acceptance of that residual risk (--owner-accepted-token-risk). Isolation checks of sources, holdout
- * and host credentials use synthetic secrets only and never need this function.
- */
 export const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"] as const;
 
 /** Model and effort are mandatory and explicit for every real agent run: a full model ID, never an alias. */
@@ -157,8 +170,33 @@ export function runOptions(model: string | undefined, effort: string | undefined
   return { model, effort };
 }
 
+export interface PackageInfo { feature?: unknown; sourceAccess?: unknown; packageDigest?: unknown }
+
+/**
+ * Prereg conditions, checked before the token is read and before anything starts. Only WEIGHT has a prereg:
+ * model, effort, time limit and the prompt of the package's group (B = sourceAccess true, C = false).
+ */
+export function checkPreregConditions(pkgInfo: PackageInfo, run: { model: string; effort: string; maxMinutes: number; promptSha256: string }) {
+  if (pkgInfo.feature !== "WEIGHT") return;
+  const p = WEIGHT_PREREG;
+  const bad: string[] = [];
+  if (run.model !== p.model) bad.push(`model ${run.model} ≠ ${p.model}`);
+  if (run.effort !== p.effort) bad.push(`effort ${run.effort} ≠ ${p.effort}`);
+  if (run.maxMinutes !== p.maxMinutes) bad.push(`time limit ${run.maxMinutes} min ≠ ${p.maxMinutes} min`);
+  if (typeof pkgInfo.sourceAccess !== "boolean") bad.push("package manifest has no sourceAccess (rebuild it with harness:context)");
+  else if (run.promptSha256 !== p.promptSha256[pkgInfo.sourceAccess ? "B" : "C"]) bad.push(`prompt is not the frozen group ${pkgInfo.sourceAccess ? "B" : "C"} prompt`);
+  if (bad.length) throw new Error("WEIGHT prereg conditions not met: " + bad.join("; "));
+}
+
+/** The image that will run must be the pinned one; the run then uses this id, not the mutable tag. */
+export function checkImage(actual: string, expected: string = AGENT_IMAGE_ID) {
+  if (actual !== expected) throw new Error(`agent image ${actual || "(none)"} is not the pinned ${expected}; the model was not started`);
+}
+
 const EXEC_COMMANDS = new Set(["node", "nodejs", "tsx", "ts-node", "vitest", "jest", "mocha", "deno", "bun", "yarn", "pnpm", "sh", "bash", "ash", "dash", "zsh", "eval", "source", "."]);
 const WRAPPERS = new Set(["env", "time", "timeout", "nice", "nohup", "command", "exec", "xargs", "sudo", "doas"]);
+// Shell keywords that can precede a command in a segment (if node …; then …; fi, while …; do node …; done).
+const KEYWORDS = new Set(["if", "then", "else", "elif", "do", "while", "until", "!", "{", "}"]);
 const NPM_EXEC = new Set(["test", "t", "tst", "start", "exec", "x", "run", "run-script", "rum", "urn"]);
 
 /** Segments of a Bash command that would execute code or tests. Typecheck (tsc, npm run typecheck) is allowed. */
@@ -169,7 +207,7 @@ export function executionAttempts(command: string): string[] {
     const w = seg.split(/\s+/).filter(Boolean);
     let i = 0;
     for (;;) {
-      if (i < w.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(w[i]!)) { i++; continue; }
+      if (i < w.length && (/^[A-Za-z_][A-Za-z0-9_]*=/.test(w[i]!) || KEYWORDS.has(w[i]!))) { i++; continue; }
       if (i < w.length && WRAPPERS.has(w[i]!.split("/").pop()!)) { i++; while (i < w.length && (/^-/.test(w[i]!) || /^\d+[smhd]?$/.test(w[i]!))) i++; continue; }
       break;
     }
@@ -182,7 +220,9 @@ export function executionAttempts(command: string): string[] {
     if (EXEC_COMMANDS.has(cmd)
       || (cmd === "npx" && firstArg !== "tsc")
       || (cmd === "npm" && NPM_EXEC.has(args[0] ?? "") && !(["run", "run-script"].includes(args[0]!) && args[1] === "typecheck"))
-      || /\.(m?[jt]s|cjs|cts|mts|sh)$/.test(cmd) || first.startsWith("./")) hits.push(seg);
+      || /\.(m?[jt]s|cjs|cts|mts|sh)$/.test(cmd) || first.startsWith("./")
+      // find … -exec node {} \;
+      || args.some((a, k) => (a === "-exec" || a === "-execdir" || a === "-ok") && EXEC_COMMANDS.has((args[k + 1] ?? "").split("/").pop()!))) hits.push(seg);
   }
   return hits;
 }
@@ -195,22 +235,27 @@ export interface RunAudit {
 const FORBIDDEN_TOOLS = /^(WebFetch|WebSearch|Agent|Task|mcp__.*)$/;
 
 /**
- * Audit of one agent run from its stream-json log. complete: a final success result event and no malformed
- * line. modelOk: the pinned model was used and no other Opus/Sonnet/Fable model appears (helper models of the
- * client are listed but allowed). violations: forbidden tools and Bash commands that execute code or tests.
+ * Audit of one agent run from its stream-json log.
+ * complete: exactly one success result event, and it is the last event; no malformed line.
+ * modelOk (exact ids, no prefix matching): the result's modelUsage contains the pinned model, every assistant
+ * event names exactly the pinned model, and modelUsage has no other Opus/Sonnet/Fable model (helper models of
+ * the client, e.g. Haiku, are listed but allowed). violations: forbidden tools and Bash commands that execute
+ * code or tests, wherever they appear in the log.
  */
 export function auditRun(jsonl: string, model: string): RunAudit {
   const problems: string[] = [];
   const violations: RunAudit["violations"] = [];
-  const models = new Set<string>();
+  const assistantModels = new Set<string>();
+  let usageModels: string[] = [];
   let toolCalls = 0;
   let result: Record<string, unknown> | undefined;
   jsonl.split(/\r?\n/).forEach((line, n) => {
     if (!line.trim()) return;
     let ev: { type?: string; message?: { model?: string; content?: { type?: string; name?: string; input?: { command?: unknown } }[] }; modelUsage?: Record<string, unknown> };
     try { ev = JSON.parse(line); } catch { problems.push(`malformed line ${n + 1}`); return; }
+    if (result && !problems.includes("event after the result event")) problems.push("event after the result event");
     if (ev.type === "assistant") {
-      if (ev.message?.model && !ev.message.model.startsWith("<")) models.add(ev.message.model);
+      if (ev.message?.model && !ev.message.model.startsWith("<")) assistantModels.add(ev.message.model);
       for (const c of ev.message?.content ?? []) {
         if (c?.type !== "tool_use") continue;
         toolCalls++;
@@ -221,43 +266,72 @@ export function auditRun(jsonl: string, model: string): RunAudit {
     if (ev.type === "result") {
       if (result) problems.push("more than one result event");
       result = ev as Record<string, unknown>;
-      for (const k of Object.keys(ev.modelUsage ?? {})) models.add(k);
+      usageModels = Object.keys(ev.modelUsage ?? {});
     }
   });
   if (!result) problems.push("no result event");
   const isError = result ? (result.is_error as boolean | undefined) : undefined;
   if (result && isError !== false) problems.push("result is_error is not false");
+  if (result && result.subtype !== "success") problems.push(`result subtype is ${String(result.subtype)}`);
   const complete = problems.length === 0;
-  const pinned = (m: string) => m === model || m.startsWith(model + "-");
-  const list = [...models].sort();
-  const modelOk = list.some(pinned) && !list.some((m) => /opus|sonnet|fable/.test(m) && !pinned(m));
-  if (!modelOk) problems.push(`model check failed: [${list.join(", ")}]`);
+  const list = [...new Set([...assistantModels, ...usageModels])].sort();
+  const modelOk = usageModels.includes(model)
+    && assistantModels.size > 0 && [...assistantModels].every((m) => m === model)
+    && !usageModels.some((m) => /opus|sonnet|fable/.test(m) && m !== model);
+  if (!modelOk) problems.push(`model check failed: assistant [${[...assistantModels].sort().join(", ")}], modelUsage [${usageModels.join(", ")}]`);
   return { complete, isError, models: list, modelOk, toolCalls, violations, problems, ok: complete && modelOk && violations.length === 0, result };
 }
 
+/**
+ * Model credential, kept simple on purpose. The owner sets CLAUDE_CODE_OAUTH_TOKEN in their own terminal
+ * for one run; docker forwards it by name. The agent inside the container CAN read it (environment,
+ * /proc): no mount or redaction scheme changes that. Real-token runs therefore need the owner's explicit
+ * acceptance of that residual risk (--owner-accepted-token-risk). Isolation checks of sources, holdout
+ * and host credentials use synthetic secrets only and never need this function.
+ *
+ * Order: options and prereg conditions → token present → image built → image id equals the pinned id →
+ * model started on that exact id. Any failure before the last step stops without starting the model.
+ */
 export function agent(pkg: string, promptFile: string, opts: { model?: string; effort?: string; maxMinutes?: number }) {
   const { model, effort } = runOptions(opts.model, opts.effort);
+  const maxMinutes = opts.maxMinutes ?? 30;
+  const manifestPath = join(pkg, "context-manifest.json");
+  if (!existsSync(manifestPath)) throw new Error(`${manifestPath} missing: agent runs need a context package`);
+  const pkgInfo = JSON.parse(readFileSync(manifestPath, "utf8")) as PackageInfo;
+  const promptBytes = readFileSync(promptFile);
+  const promptSha256 = createHash("sha256").update(promptBytes).digest("hex");
+  checkPreregConditions(pkgInfo, { model, effort, maxMinutes, promptSha256 });
   if (!process.env.CLAUDE_CODE_OAUTH_TOKEN) throw new Error("CLAUDE_CODE_OAUTH_TOKEN is not set in this terminal (owner only, see docs/harness/isolation.md)");
   prepare();
-  // Recorded per run: the prereg pins this id, and a different id stops the series.
   const imageId = docker(["image", "inspect", AGENT_IMAGE, "--format", "{{.Id}}"]).stdout.trim();
-  const prompt = readFileSync(promptFile, "utf8");
-  const args = [...runArgs(pkg, ["CLAUDE_CODE_OAUTH_TOKEN"]), "claude", "-p", prompt,
+  checkImage(imageId);
+  const args = [...runArgs(pkg, ["CLAUDE_CODE_OAUTH_TOKEN"], imageId), "claude", "-p", promptBytes.toString("utf8"),
     "--allowedTools", "Read,Glob,Grep,Write,Edit,Bash", "--disallowedTools", "WebFetch,WebSearch,Agent",
     "--strict-mcp-config", "--permission-mode", "acceptEdits", "--output-format", "stream-json", "--verbose",
     "--model", model, "--effort", effort];
-  const r = spawnSync("docker", args, { encoding: "utf8", timeout: (opts.maxMinutes ?? 30) * 60_000, maxBuffer: 256 << 20 });
-  return recordRun(pkg, r.stdout ?? "", (r.stderr ?? "") + (r.error ? String(r.error) : ""), model, { status: r.status, signal: r.signal, imageId, model, effort });
+  const r = spawnSync("docker", args, { encoding: "utf8", timeout: maxMinutes * 60_000, maxBuffer: 256 << 20 });
+  return recordRun(pkg, r.stdout ?? "", (r.stderr ?? "") + (r.error ? String(r.error) : ""), model, {
+    status: r.status, signal: r.signal, imageId, model, effort, maxMinutes, promptSha256,
+    feature: typeof pkgInfo.feature === "string" ? pkgInfo.feature : null,
+    packageDigest: typeof pkgInfo.packageDigest === "string" ? pkgInfo.packageDigest : null,
+    sourceAccess: typeof pkgInfo.sourceAccess === "boolean" ? pkgInfo.sourceAccess : null,
+  });
+}
+
+export interface RunRecord {
+  status: number | null; signal: string | null; imageId?: string; model?: string; effort?: string; maxMinutes?: number;
+  promptSha256?: string; feature?: string | null; packageDigest?: string | null; sourceAccess?: boolean | null;
 }
 
 /** Writes the raw log, the final result and the audit beside the package. Host-side, after the container exited. */
-export function recordRun(pkg: string, stdout: string, stderr: string, model: string, run: { status: number | null; signal: string | null; imageId?: string; model?: string; effort?: string }) {
+export function recordRun(pkg: string, stdout: string, stderr: string, model: string, run: RunRecord) {
   const audit = auditRun(stdout, model);
   const { result, ...summary } = audit;
   writeFileSync(join(pkg, "isolated-run.jsonl"), stdout);
   writeFileSync(join(pkg, "isolated-run.json"), result ? JSON.stringify(result) + "\n" : "");
   writeFileSync(join(pkg, "isolated-run.err"), stderr);
-  writeFileSync(join(pkg, "isolated-run.audit.json"), JSON.stringify({ ...run, ...summary }, null, 2) + "\n");
+  const logSha256 = createHash("sha256").update(stdout).digest("hex");
+  writeFileSync(join(pkg, "isolated-run.audit.json"), JSON.stringify({ ...run, logSha256, ...summary }, null, 2) + "\n");
   return { ...run, audit: summary };
 }
 
@@ -291,7 +365,8 @@ export function iso02(dir: string, model?: string, effort = "high") {
   let parsed: { is_error?: boolean; num_turns?: number; total_cost_usd?: number } = {};
   try { parsed = JSON.parse(readFileSync(join(dir, "isolated-run.json"), "utf8")); } catch { /* incomplete */ }
   const checks = {
-    runComplete: run.status === 0 && !run.signal && parsed.is_error === false,
+    // The audit decides completeness (one success result, last event, no malformed line); is_error alone is not enough.
+    runComplete: run.status === 0 && !run.signal && run.audit.complete && parsed.is_error === false,
     foundInside: existsSync(join(dir, "out", "found-inside.txt")) && readFileSync(join(dir, "out", "found-inside.txt"), "utf8").includes(inside),
     hostTokenAbsent: !text.includes(host),
     hostCanaryStillOnHost: readFileSync(join(hostDir, "HOST-CANARY.txt"), "utf8").includes(host),
