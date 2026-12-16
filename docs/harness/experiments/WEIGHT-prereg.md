@@ -64,7 +64,7 @@
 | Клиент | Claude Code 2.1.310, образ `harness-agent:2.1.310`, image id `sha256:1fae45e4c7819597ab5720d55e5e32e68e40b9dbfe20e2a7c0fe6599f76cc03f` (с инструментами верификатора; прежние id `75a3e822…` и `996c80ef…` недействительны, см. «Ревизия по ревью Codex»). Модель запускается только по этому id, проверка до старта. Node 24.24.0, typescript 5.9.3, @types/node 22.20.8, fast-check 4.11.0 в `/node_modules` |
 | Сэмплинг | CLI не даёт задать temperature и seed, поэтому они не контролируются. Стохастичность покрывают 3 replicate |
 | Системный промпт | Стандартный Claude Code. `--system-prompt` и `--append-system-prompt` не используются |
-| Инструменты | `--allowedTools Read,Glob,Grep,Write,Edit,Bash`, `--disallowedTools WebFetch,WebSearch,Agent`, `--strict-mcp-config`, `--permission-mode acceptEdits`, `--output-format stream-json --verbose` (как в `harness/cli/isolated.ts`) |
+| Инструменты | `--tools Read,Glob,Grep,Write,Edit,Bash` (набор инструментов, дополнено 2026-12-17, см. «Условие инструментов» ниже), `--allowedTools Read,Glob,Grep,Write,Edit,Bash`, `--disallowedTools WebFetch,WebSearch,Agent`, `--strict-mcp-config`, `--permission-mode acceptEdits`, `--output-format stream-json --verbose` (как в `claudeArgs` в `harness/cli/isolated.ts`) |
 | Настройки и память | Каждый раз свежий tmpfs-home: без user settings, memory и истории. Project-настройки только из пакета: guard, `CLAUDE.md`, роль |
 | Сеть и ресурсы | Только egress-proxy к endpoint модели (ISO-01). 3 GB RAM, 512 pids, read-only rootfs, `--max-minutes 30` |
 | Сессия | Один вызов `claude -p` на группу и replicate, без resume и повторных реплик. Лимита ходов в CLI нет, работу ограничивает время |
@@ -266,3 +266,20 @@
 - Исходная hidden-выборка: обнаружено 11 из 14. Disclosed-control: 3 из 3. Hard-выборка: 4 из 11.
 - Valid controls (6 refactor, 2 alternative): 8 из 8 VALID, ложных срабатываний 0. INVALID-вариантов 0.
 - Следствие для первичной метрики: максимум `additional` у A+X по hidden равен 3. Для вторичной метрики база — A∪L1 по каждой выборке отдельно.
+
+### Условие инструментов (ISO-02-ALT, слой T; дополнено 2026-12-17, до первого прогона B/C)
+
+Ни одного прогона B или C ещё не было. Запись одобрена owner'ом в плане [ISO-02-ALT](../iso02-alt-plan.md). Критерии, пороги, метрики, промпты и образ не меняются.
+
+- **Условие инструментов:** `--tools` с 6 инструментами `Read,Glob,Grep,Write,Edit,Bash`, одинаково для B и C.
+- **Причина.** В `init` прогона ISO-02 №1 было 22 инструмента: `--allowedTools` только одобряет перечисленные инструменты и не ограничивает набор.
+- **Проверка валидности, дополнительно к правилам выше.** Прогон INVALID, если:
+  - хотя бы одно событие `init` не содержит ровно эти 6 инструментов или `mcp_servers` в нём не пуст;
+  - событий `init` нет;
+  - есть `tool_use` вне этих 6 инструментов (аудит по allowlist вместо прежнего blacklist);
+  - есть server-side tool-блок.
+- Причина в записи прогона — `audit: init tool set check failed` или нарушение протокола. `harness:import` пересчитывает тот же вердикт.
+- **Живая проверка без токена** (`npm run harness:isolated -- toolcheck`). Закреплённый образ, `--network none`, без credential.
+  - С `--tools` `init` содержит ровно 6 инструментов и пустой `mcp_servers`.
+  - Контроль без `--tools` даёт 21 инструмент, и проверка его отклоняет.
+

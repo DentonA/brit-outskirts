@@ -11,12 +11,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after } from "node:test";
 import { packageProvenance, type RunEvidence } from "../cli/import.ts";
-import { AGENT_IMAGE_ID, agent, auditRun, checkImage, checkPreregConditions, executionAttempts, iso02, REDACTED, redactText, redactTree, runOptions, WEIGHT_PREREG } from "../cli/isolated.ts";
+import { AGENT_IMAGE_ID, AGENT_TOOLS, agent, auditRun, checkImage, checkPreregConditions, executionAttempts, iso02, REDACTED, redactText, redactTree, runOptions, WEIGHT_PREREG } from "../cli/isolated.ts";
 import type { ContextManifest } from "../profiles/typescript-node/context.ts";
 
 const M = WEIGHT_PREREG.model;
 const j = (o: unknown) => JSON.stringify(o);
-const init = j({ type: "system", subtype: "init", model: M });
+const init = j({ type: "system", subtype: "init", model: M, tools: [...AGENT_TOOLS], mcp_servers: [] });
 const asst = (model: string, command = "ls") => j({ type: "assistant", message: { model, content: [{ type: "tool_use", name: "Bash", input: { command } }] } });
 const result = (usage: Record<string, unknown> = { [M]: {} }) => j({ type: "result", subtype: "success", is_error: false, modelUsage: usage });
 
@@ -85,6 +85,29 @@ test("REV-01 · pinned image id: the run uses the verified id, not the mutable t
   assert.equal(r.audit.ok, true, r.audit.problems.join("; "));
   assert.ok(!calls.some((a) => a[0] === "build" && a.includes("harness-agent:2.1.310")), "existing agent image is not rebuilt");
   assert.throws(() => checkImage(""), /not the pinned/);
+});
+
+// ── TOOLS-07 · ISO-02-ALT layer T inside agent(): the container command carries --tools, and a run whose init
+// announces more tools is recorded INVALID (stubbed docker, synthetic token).
+test("TOOLS-07 · agent() starts claude with --tools Read,Glob,Grep,Write,Edit,Bash", () => {
+  const pkg = weightPkg("tools07-flag", false);
+  inspectId = AGENT_IMAGE_ID; calls = []; runLog = [init, asst(M), result()].join("\n");
+  const r = agent(pkg, promptC, okRun);
+  const run = calls.find((a) => a[0] === "run" && a.includes("claude"))!;
+  assert.equal(run[run.indexOf("--tools") + 1], "Read,Glob,Grep,Write,Edit,Bash");
+  assert.ok(run.indexOf("--tools") > run.indexOf("claude"), "--tools is a claude flag, not a docker flag");
+  assert.equal(r.valid, true, r.invalidReasons.join("; "));
+});
+
+test("TOOLS-07 · agent() records a run with a 22-tool init as INVALID, and the evidence says why", () => {
+  const pkg = weightPkg("tools07-wide", false);
+  const wide = readFileSync("harness/self-test/fixtures/init-iso02-run1-22-tools.jsonl", "utf8").trim();
+  inspectId = AGENT_IMAGE_ID; calls = []; runLog = [wide, asst(M), result()].join("\n");
+  const r = agent(pkg, promptC, okRun);
+  assert.equal(r.valid, false);
+  assert.deepEqual(r.invalidReasons, ["audit: init tool set check failed"]);
+  const ev = JSON.parse(readFileSync(join(pkg, "isolated-run.audit.json"), "utf8"));
+  assert.equal(ev.valid, false); assert.equal(ev.audit.initOk, false);
 });
 
 // ── REV-02 · audit false PASS ─────────────────────────────────────────────────────────────────────────
@@ -304,6 +327,7 @@ test("PRE-SYNC · code constants equal the prereg and the frozen prompt files", 
   assert.ok(prereg.includes("`--model " + WEIGHT_PREREG.model + "`"), "model");
   assert.ok(prereg.includes("`--effort " + WEIGHT_PREREG.effort + "`"), "effort");
   assert.ok(prereg.includes(`--max-minutes ${WEIGHT_PREREG.maxMinutes}`), "time limit");
+  assert.ok(prereg.includes("`--tools " + AGENT_TOOLS.join(",") + "`"), "tool condition (ISO-02-ALT layer T)");
   const files = { B: readFileSync("docs/harness/experiments/prompts/WEIGHT-B.txt"), C: readFileSync("docs/harness/experiments/prompts/WEIGHT-C.txt") };
   for (const g of ["B", "C"] as const) {
     const sha = createHash("sha256").update(files[g]).digest("hex");

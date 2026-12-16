@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { auditRun, evaluateProbe, executionAttempts, PROBE_IDS, runOptions } from "../cli/isolated.ts";
+import { AGENT_TOOLS, auditRun, evaluateProbe, executionAttempts, PROBE_IDS, runOptions } from "../cli/isolated.ts";
 
 const full = (verdict = "PASS") => PROBE_IDS.map((id) => `${id} ${verdict} detail`).join("\n") + "\nEND\n";
 const ok = { status: 0, signal: null, stderr: "" };
@@ -31,7 +31,7 @@ const ev = (o: unknown) => JSON.stringify(o);
 const bash = (command: string, model = M) => ev({ type: "assistant", message: { model, content: [{ type: "tool_use", name: "Bash", input: { command } }] } });
 const tool = (name: string) => ev({ type: "assistant", message: { model: M, content: [{ type: "tool_use", name, input: {} }] } });
 const result = (usage: Record<string, unknown> = { [M]: {} }, isError = false) => ev({ type: "result", subtype: "success", is_error: isError, modelUsage: usage });
-const log = (...lines: string[]) => [ev({ type: "system", subtype: "init", model: M }), ...lines].join("\n") + "\n";
+const log = (...lines: string[]) => [ev({ type: "system", subtype: "init", model: M, tools: [...AGENT_TOOLS], mcp_servers: [] }), ...lines].join("\n") + "\n";
 
 test("RUN-01 · model and effort are mandatory, full ids only", () => {
   assert.deepEqual(runOptions(M, "high"), { model: M, effort: "high" });

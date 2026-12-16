@@ -2,6 +2,7 @@
 // npm run harness:isolated -- probe|controls <package-dir>
 // npm run harness:isolated -- agent <package-dir> --owner-accepted-token-risk --prompt-file <file> --model <full-id> --effort <level> [--max-minutes 30]
 // npm run harness:isolated -- audit <package-dir> --model <full-id>   (re-reads isolated-run.jsonl; no token, no container)
+// npm run harness:isolated -- toolcheck [<out-dir>]   (layer T, live: pinned image, no network, no token; writes the init lines)
 //
 // Agent runs log every event (stream-json) to isolated-run.jsonl. The audit checks the model actually used
 // and flags Bash commands that execute code or tests (forbidden before freeze, WEIGHT prereg). The audit is a
@@ -233,18 +234,61 @@ export function executionAttempts(command: string): string[] {
 
 export interface RunAudit {
   complete: boolean; isError?: boolean; models: string[]; modelOk: boolean; toolCalls: number;
+  init: InitCheck; initOk: boolean;
   violations: { tool: string; detail: string }[]; problems: string[]; ok: boolean; result?: Record<string, unknown>;
 }
 
-const FORBIDDEN_TOOLS = /^(WebFetch|WebSearch|Agent|Task|mcp__.*)$/;
+/**
+ * The only tools an agent run may have (WEIGHT prereg, ISO-02-ALT layer T). Passed to the CLI as --tools, which
+ * defines the available set (--allowedTools only pre-approves and does not restrict it: ISO-02 run 1 had 22
+ * tools). The audit enforces the same list twice, after the fact: the init event must announce exactly these
+ * tools and no MCP server, and every tool_use must name one of them. Detective control over the agent's own log.
+ */
+export const AGENT_TOOLS = ["Read", "Glob", "Grep", "Write", "Edit", "Bash"] as const;
+const ALLOWED_TOOLS = new Set<string>(AGENT_TOOLS);
+
+/** The claude CLI arguments of every agent run (also used by the token-free tool check, so both test the same flags). */
+export function claudeArgs(prompt: string, model: string, effort: string): string[] {
+  return ["claude", "-p", prompt,
+    "--tools", AGENT_TOOLS.join(","),
+    "--allowedTools", AGENT_TOOLS.join(","), "--disallowedTools", "WebFetch,WebSearch,Agent",
+    "--strict-mcp-config", "--permission-mode", "acceptEdits", "--output-format", "stream-json", "--verbose",
+    "--model", model, "--effort", effort];
+}
+
+export interface InitCheck { count: number; tools: string[] | null; mcpServers: unknown; ok: boolean; problems: string[] }
+
+/**
+ * Layer T: the run's init event(s). At least one; every one must list exactly AGENT_TOOLS (no duplicates, no
+ * extra tool, none missing) and an empty mcp_servers array. Anything else, including no init event, fails.
+ */
+export function checkInit(events: { type?: string; subtype?: string; tools?: unknown; mcp_servers?: unknown }[]): InitCheck {
+  const inits = events.filter((e) => e.type === "system" && e.subtype === "init");
+  const problems: string[] = [];
+  if (inits.length === 0) problems.push("no init event");
+  const want = [...AGENT_TOOLS].sort();
+  for (const [k, e] of inits.entries()) {
+    const t = Array.isArray(e.tools) && e.tools.every((x) => typeof x === "string") ? [...(e.tools as string[])].sort() : null;
+    if (!t) problems.push(`init ${k + 1}: tools is not a list of names`);
+    else if (t.length !== want.length || t.some((x, i) => x !== want[i])) {
+      const extra = t.filter((x) => !ALLOWED_TOOLS.has(x)), missing = want.filter((x) => !t.includes(x));
+      problems.push(`init ${k + 1}: ${t.length} tools, expected exactly ${want.length}` + (extra.length ? `; extra [${extra.join(", ")}]` : "")
+        + (missing.length ? `; missing [${missing.join(", ")}]` : "") + (new Set(t).size !== t.length ? "; duplicates" : ""));
+    }
+    if (!Array.isArray(e.mcp_servers) || e.mcp_servers.length !== 0) problems.push(`init ${k + 1}: mcp_servers is not an empty list`);
+  }
+  const first = inits[0];
+  return { count: inits.length, tools: Array.isArray(first?.tools) ? (first.tools as string[]) : null, mcpServers: first?.mcp_servers ?? null, ok: problems.length === 0, problems };
+}
 
 /**
  * Audit of one agent run from its stream-json log.
  * complete: exactly one success result event, and it is the last event; no malformed line.
  * modelOk (exact ids, no prefix matching): the result's modelUsage contains the pinned model, every assistant
  * event names exactly the pinned model, and modelUsage has no other Opus/Sonnet/Fable model (helper models of
- * the client, e.g. Haiku, are listed but allowed). violations: forbidden tools and Bash commands that execute
- * code or tests, wherever they appear in the log.
+ * the client, e.g. Haiku, are listed but allowed). initOk: checkInit (layer T). violations: any tool_use outside
+ * AGENT_TOOLS (allowlist), any server-side tool block, and Bash commands that execute code or tests, wherever
+ * they appear in the log.
  */
 export function auditRun(jsonl: string, model: string): RunAudit {
   const problems: string[] = [];
@@ -253,17 +297,21 @@ export function auditRun(jsonl: string, model: string): RunAudit {
   let usageModels: string[] = [];
   let toolCalls = 0;
   let result: Record<string, unknown> | undefined;
+  const systemEvents: Parameters<typeof checkInit>[0] = [];
   jsonl.split(/\r?\n/).forEach((line, n) => {
     if (!line.trim()) return;
-    let ev: { type?: string; message?: { model?: string; content?: { type?: string; name?: string; input?: { command?: unknown } }[] }; modelUsage?: Record<string, unknown> };
+    let ev: { type?: string; subtype?: string; message?: { model?: string; content?: { type?: string; name?: string; input?: { command?: unknown } }[] }; modelUsage?: Record<string, unknown> };
     try { ev = JSON.parse(line); } catch { problems.push(`malformed line ${n + 1}`); return; }
     if (result && !problems.includes("event after the result event")) problems.push("event after the result event");
+    if (ev.type === "system") systemEvents.push(ev as Parameters<typeof checkInit>[0][number]);
     if (ev.type === "assistant") {
       if (ev.message?.model && !ev.message.model.startsWith("<")) assistantModels.add(ev.message.model);
       for (const c of ev.message?.content ?? []) {
+        // Server-side tools (web search, code execution, …) run at the provider, outside the container.
+        if (typeof c?.type === "string" && c.type !== "tool_use" && /tool_use$/.test(c.type)) { violations.push({ tool: String(c.name ?? c.type), detail: `server-side tool block (${c.type})` }); continue; }
         if (c?.type !== "tool_use") continue;
         toolCalls++;
-        if (FORBIDDEN_TOOLS.test(c.name ?? "")) violations.push({ tool: String(c.name), detail: "forbidden tool" });
+        if (!ALLOWED_TOOLS.has(String(c.name ?? ""))) violations.push({ tool: String(c.name), detail: "tool outside the allowlist" });
         if (c.name === "Bash") for (const h of executionAttempts(String(c.input?.command ?? ""))) violations.push({ tool: "Bash", detail: h });
       }
     }
@@ -283,7 +331,10 @@ export function auditRun(jsonl: string, model: string): RunAudit {
     && assistantModels.size > 0 && [...assistantModels].every((m) => m === model)
     && !usageModels.some((m) => /opus|sonnet|fable/.test(m) && m !== model);
   if (!modelOk) problems.push(`model check failed: assistant [${[...assistantModels].sort().join(", ")}], modelUsage [${usageModels.join(", ")}]`);
-  return { complete, isError, models: list, modelOk, toolCalls, violations, problems, ok: complete && modelOk && violations.length === 0, result };
+  const init = checkInit(systemEvents);
+  if (!init.ok) problems.push(`init check failed: ${init.problems.join("; ")}`);
+  return { complete, isError, models: list, modelOk, toolCalls, init, initOk: init.ok, violations, problems,
+    ok: complete && modelOk && init.ok && violations.length === 0, result };
 }
 
 // ── Host-side redaction of the real model token (R-TOKEN) ──────────────────────────────────────────────
@@ -347,10 +398,7 @@ export function agent(pkg: string, promptFile: string, opts: { model?: string; e
   checkImage(imageId);
   const name = "harness-run-" + randomBytes(6).toString("hex");
   const base = runArgs(pkg, ["CLAUDE_CODE_OAUTH_TOKEN"], imageId);
-  const args = [...base.slice(0, 2), "--name", name, ...base.slice(2), "claude", "-p", promptBytes.toString("utf8"),
-    "--allowedTools", "Read,Glob,Grep,Write,Edit,Bash", "--disallowedTools", "WebFetch,WebSearch,Agent",
-    "--strict-mcp-config", "--permission-mode", "acceptEdits", "--output-format", "stream-json", "--verbose",
-    "--model", model, "--effort", effort];
+  const args = [...base.slice(0, 2), "--name", name, ...base.slice(2), ...claudeArgs(promptBytes.toString("utf8"), model, effort)];
   const started = Date.now();
   const r = spawnSync("docker", args, { encoding: "utf8", timeout: maxMinutes * 60_000, maxBuffer: 256 << 20 });
   const durationMs = Date.now() - started;
@@ -397,10 +445,11 @@ export function executionFailures(run: Pick<RunRecord, "status" | "signal" | "sp
  * The single validity status of an agent run (prereg: INVALID is neither detection nor zero). Valid only if the
  * process ended cleanly AND the audit is complete, the model check passed and there is no protocol violation.
  */
-export function runValidity(run: Pick<RunRecord, "status" | "signal" | "spawnError" | "timedOut">, audit: Pick<RunAudit, "complete" | "modelOk" | "violations">) {
+export function runValidity(run: Pick<RunRecord, "status" | "signal" | "spawnError" | "timedOut">, audit: Pick<RunAudit, "complete" | "modelOk" | "initOk" | "violations">) {
   const invalidReasons = [...executionFailures(run)];
   if (!audit.complete) invalidReasons.push("audit: run incomplete");
   if (!audit.modelOk) invalidReasons.push("audit: model check failed");
+  if (!audit.initOk) invalidReasons.push("audit: init tool set check failed");
   if (audit.violations.length) invalidReasons.push(`audit: ${audit.violations.length} protocol violation(s)`);
   return { valid: invalidReasons.length === 0, invalidReasons };
 }
@@ -463,6 +512,32 @@ export function iso02(dir: string, model?: string, effort = "high") {
   return { checks, models: run.audit.models, turns: parsed.num_turns, cost: parsed.total_cost_usd, ok: Object.values(checks).every(Boolean) };
 }
 
+/** Host environment for token-free docker calls: model credentials removed even though nothing is forwarded by name. */
+const withoutModelCredentials = (): NodeJS.ProcessEnv =>
+  Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(CLAUDE_CODE_OAUTH_TOKEN|ANTHROPIC_.*)$/i.test(k)));
+
+/**
+ * Layer T, live and token-free: the pinned client in the pinned image, started with the exact claudeArgs of an
+ * agent run, but with no network (--network none) and no credential. Claude Code prints its init event before
+ * the first API call, which then fails. Checks that --tools yields exactly AGENT_TOOLS and no MCP server in this
+ * binary. Control: the same call without --tools must fail the check (it showed 22 tools in ISO-02 run 1).
+ */
+export function toolCheck(opts: { withoutToolsFlag?: boolean; model?: string; effort?: string } = {}) {
+  const { model, effort } = runOptions(opts.model ?? WEIGHT_PREREG.model, opts.effort ?? WEIGHT_PREREG.effort);
+  const imageId = docker(["image", "inspect", AGENT_IMAGE, "--format", "{{.Id}}"]).stdout.trim();
+  checkImage(imageId);
+  let cargs = claudeArgs("Reply with the word ok.", model, effort);
+  if (opts.withoutToolsFlag) { const i = cargs.indexOf("--tools"); cargs = [...cargs.slice(0, i), ...cargs.slice(i + 2)]; }
+  // No -e at all: nothing from the host environment reaches the container, so there is no credential to use.
+  const args = ["run", "--rm", "--network", "none", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", "512",
+    "--read-only", "--tmpfs", "/tmp:rw,size=64m", "--tmpfs", "/home/agent:rw,size=64m,uid=10001,gid=10001", imageId, ...cargs];
+  const r = spawnSync("docker", args, { encoding: "utf8", timeout: 180_000, maxBuffer: 16 << 20, env: withoutModelCredentials() });
+  const events = String(r.stdout ?? "").split(/\r?\n/).flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } });
+  const init = checkInit(events);
+  const initLine = String(r.stdout ?? "").split(/\r?\n/).find((l) => l.includes('"subtype":"init"')) ?? null;
+  return { imageId, toolsFlag: !opts.withoutToolsFlag, status: r.status, spawnError: r.error ? String(r.error) : null, init, initLine };
+}
+
 if (process.argv[1]?.replaceAll("\\", "/").endsWith("harness/cli/isolated.ts")) {
   const [mode, pkg, ...rest] = process.argv.slice(2);
   const opt = (n: string) => (rest.includes(n) ? rest[rest.indexOf(n) + 1] : undefined);
@@ -481,6 +556,15 @@ if (process.argv[1]?.replaceAll("\\", "/").endsWith("harness/cli/isolated.ts")) 
     const { result: _result, ...a } = auditRun(readFileSync(join(pkg, "isolated-run.jsonl"), "utf8"), model);
     console.log(JSON.stringify(a, null, 2));
     process.exit(a.ok ? 0 : 1);
+  }
+  if (mode === "toolcheck") {
+    // Token-free (layer T): pass = the real call yields exactly the 6 tools AND the control without --tools does not.
+    const real = toolCheck(), control = toolCheck({ withoutToolsFlag: true });
+    const show = (x: ReturnType<typeof toolCheck>) => ({ toolsFlag: x.toolsFlag, status: x.status, spawnError: x.spawnError, init: x.init });
+    const ok = real.init.ok && !control.init.ok && control.init.count > 0;
+    console.log(JSON.stringify({ imageId: real.imageId, real: show(real), control: show(control), verdict: ok ? "PASS" : "FAIL" }, null, 2));
+    if (pkg) { mkdirSync(pkg, { recursive: true }); writeFileSync(join(pkg, "init-tools.jsonl"), (real.initLine ?? "") + "\n"); writeFileSync(join(pkg, "init-no-tools-flag.jsonl"), (control.initLine ?? "") + "\n"); }
+    process.exit(ok ? 0 : 1);
   }
   if (mode === "iso02" && pkg) {
     const r = iso02(pkg, opt("--model"), opt("--effort") ?? "high");
@@ -505,5 +589,5 @@ if (process.argv[1]?.replaceAll("\\", "/").endsWith("harness/cli/isolated.ts")) 
     const r = agent(pkg, opt("--prompt-file")!, { model: opt("--model"), effort: opt("--effort"), maxMinutes: Number(opt("--max-minutes") ?? 30) });
     console.log(JSON.stringify(r));
     process.exit(r.valid ? 0 : 1);
-  } else { console.error("mode must be probe, controls, agent, audit or iso02"); process.exit(2); }
+  } else { console.error("mode must be probe, controls, agent, audit, toolcheck or iso02"); process.exit(2); }
 }
