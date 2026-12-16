@@ -235,6 +235,11 @@
       "id": "WEIGHT-01 · OBL-WEIGHT-8 · T-WEIGHT-5 #8 transfer worn knife to pack → accepted",
       "rule": "WEIGHT-01",
       "obligation": "OBL-WEIGHT-8"
+    },
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-1 · equipped pouch retains its weight and contents",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-1"
     }
   ]
 }
