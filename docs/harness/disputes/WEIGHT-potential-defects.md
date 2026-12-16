@@ -1,6 +1,13 @@
 # WEIGHT: potential defects (implementation diverges from owner-accepted requirements)
 
-**Status:** recorded, not fixed. The game is not changed silently. Fixing goes through the implementer role after spec approval.
+**Status:** both FIXED and verified (2026-12-16), following the owner's decision Q-WEIGHT-3.
+
+| Step | Commit | Evidence |
+| --- | --- | --- |
+| Spec v2 approved; L1 table T-WEIGHT-5 encodes OBL-13/14 | `364e2fb` | `harness:verify -- WEIGHT` RED: pass 40, fail 6. The 6 failures are exactly the T-WEIGHT-5 rows for PD-1/2, and all are assertion failures |
+| Implementer fix (worktree `implementer/weight-pd`, role file, no TCB change): `transfer` refuses the target `equipped` and the sources `sold`/`used`; L3 regression test added | `ead2fee` | `harness:verify -- WEIGHT` PASS 46/46; `npm run check` and `npm run verify` (Chromium 6/6) pass |
+
+The game was not changed silently: the fix went through the implementer role after the spec was approved.
 
 **Source of requirements:** the owner's decisions on the [challenge](../slices/WEIGHT-challenge.md) (2026-12-16).
 
