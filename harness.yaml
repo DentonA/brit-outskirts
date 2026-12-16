@@ -1,0 +1,126 @@
+# Harness configuration (Revision 4). Classification is conservative: a path that matches
+# no class is REQUIRES_REVIEW, never "implementation". This file is itself TCB.
+version: 1
+
+identities:
+  owner: DentonA
+  # Agent Worker App / bot login is decided by Phase 0 spikes (GH-09); unset until then.
+  agents: []
+
+paths:
+  # Explicit trusted computing base: what decides "correct" and "proven".
+  tcb:
+    - harness.yaml
+    - harness/**
+    - specs/**
+    - contracts/**
+    - tests/protected/**
+    - tests/independent/**
+    - tests/retained/**
+    - tests/sdk/**
+    - tests/controls/**
+    - tests/fixtures/**
+    - tests/mutation/**
+    - scripts/rule-reporter.ts
+    - scripts/reporter.ts
+    - scripts/rules.ts
+    - scripts/evidence.ts
+    - scripts/probe.ts
+    - scripts/quality.ts
+    - vitest*.config.ts
+    - stryker.config.json
+    - playwright.config.ts
+    - tsconfig*.json
+    - package.json
+    - package-lock.json
+    - qa/package.json
+    - qa/package-lock.json
+    - qa/tsconfig.json
+    - .github/**
+    - .gitattributes
+    - .gitignore
+    - CODEOWNERS
+    - .claude/settings.json
+    - .claude/hooks/**
+    - .claude/agents/**
+    - .claude/commands/**
+    - AGENTS.md
+    - CLAUDE.md
+  # Production code and developer-owned tests (L3).
+  implementation:
+    - src/**
+    - tests/*.test.ts
+    - tests/browser/**
+    - index.html
+    - vite.config.ts
+    - dist/index.html
+    - scripts/*.ts
+    - scripts/*.sh
+    - qa/*.ts
+    - observability/**
+    - security-canary/**
+  docs:
+    - docs/**
+    - README.md
+    - ARCHITECTURE.md
+    - .agents/**
+  # Never part of a change; presence in a diff is itself suspicious.
+  forbidden:
+    - logs/**
+    - .claude/data/**
+    - .harness-role
+    - .harness-guard.json
+    - .harness-audit.jsonl
+    - node_modules/**
+
+# Trusted entry points whose import / literal-read closure is TCB, even if a dependency
+# lives in an "implementation" path. src/ is the system under test: crossing into it from
+# a trusted entry point is only allowed through the facades listed in sutBoundary.
+tcbEntrypoints:
+  - scripts/rule-reporter.ts
+  - scripts/reporter.ts
+  - scripts/rules.ts
+  - scripts/evidence.ts
+  - scripts/probe.ts
+  - harness/**/*.ts
+  - tests/protected/**/*.ts
+  - tests/independent/**/*.ts
+  - tests/sdk/**/*.ts
+  - tests/retained/**/*.ts
+
+sutBoundary:
+  - src/api/**
+
+roles:
+  implementer:
+    write: [implementation, docs]
+    read: [tcb, implementation, docs]
+  verifier:
+    write: []
+    read: [context-package]
+  challenger:
+    write: []
+    read: [context-package]
+  jit-tester:
+    write: []
+    read: [tcb, implementation, docs]
+  reviewer:
+    write: []
+    read: [tcb, implementation, docs]
+
+contextPackage:
+  # Allowlist copied into a Verification Context Package (relative to repo root).
+  # {feature} = feature id (e.g. WEIGHT), {feature_lc} = lower case, {role} = verifier|challenger.
+  # Anything else is excluded.
+  include:
+    - harness/roles/{role}.md
+    - specs/{feature}/**
+    - contracts/{feature_lc}.d.ts
+    - contracts/sdk.d.ts      # SDK public types only; SDK implementation stays out (R4)
+  deny:
+    - tests/sdk/**
+    - src/**
+    - tests/*.test.ts
+    - tests/browser/**
+    - dist/**
+    - .git/**
