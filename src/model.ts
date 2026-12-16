@@ -108,6 +108,10 @@ export function canCarry(s: GameState, extraGrams: number) {
 }
 
 export function transfer(s: GameState, item: Item, owner: string, x?: number, y?: number) {
+  // Putting things on goes only through equip (pack only, replaced item back to the pack).
+  if (owner === "equipped") return "Надеть вещь можно только из рюкзака.";
+  // Sold and used items are gone for good.
+  if (item.owner === "sold" || item.owner === "used") return "Этой вещи больше нет.";
   if (owner.startsWith("guard:") && owner !== item.owner)
     return "Вещи в выработке могут пропасть. Оставь их в доме.";
   if (owner.startsWith("pocket-")) {
