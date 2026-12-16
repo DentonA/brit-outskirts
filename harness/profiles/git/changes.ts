@@ -1,5 +1,7 @@
 // Git adapter: change list with modes, renames and symlinks, from `git diff --raw -z`.
 import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import type { Change, ChangeStatus } from "../../core/paths.ts";
 
 const git = (args: string[], cwd = ".") => execFileSync("git", args, { cwd, encoding: "utf8", maxBuffer: 64 << 20 });
@@ -31,4 +33,20 @@ export function changesSince(base: string, head?: string, cwd = "."): Change[] {
 
 export function trackedFiles(cwd = "."): string[] {
   return git(["ls-files", "-z"], cwd).split("\0").filter(Boolean);
+}
+
+/** Files of the working tree as it is now: tracked and new (not ignored), without deleted ones. */
+export function workingFiles(cwd = "."): string[] {
+  const all = git(["ls-files", "-z", "--cached", "--others", "--exclude-standard"], cwd).split("\0").filter(Boolean);
+  return [...new Set(all)].filter((f) => existsSync(join(cwd, f)));
+}
+
+export function headState(cwd = "."): { headSha: string | null; dirty: boolean } {
+  try {
+    const headSha = git(["rev-parse", "HEAD"], cwd).trim();
+    const dirty = git(["status", "--porcelain"], cwd).trim().length > 0;
+    return { headSha, dirty };
+  } catch {
+    return { headSha: null, dirty: true };
+  }
 }
