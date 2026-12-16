@@ -61,16 +61,16 @@
 | Модель | `claude-sonnet-5-5`, полный ID, флаг `--model claude-sonnet-5-5`. Алиасы (`sonnet`, `opus`, `fable`) запрещены |
 | Резервная модель | Нет: `--fallback-model` не передаётся |
 | Effort | `--effort high` |
-| Клиент | Claude Code 2.1.310, образ `harness-agent:2.1.310`, image id `sha256:75a3e82246a9f01e23896df61be5fd25c236d8df2af8f5d64719fe308cd15929`, Node 24.24.0 |
+| Клиент | Claude Code 2.1.310, образ `harness-agent:2.1.310`, image id `sha256:996c80ef138c198f252dd921121fc1ea1c050b2818c7789f985c3527c9f0c12b` (пересборка с инструментами верификатора, см. ниже; прежний id `sha256:75a3e822…` недействителен). Node 24.24.0, typescript 5.9.3, @types/node 22.20.8, fast-check 4.11.0 в `/node_modules` |
 | Сэмплинг | CLI не даёт задать temperature и seed, поэтому они не контролируются. Стохастичность покрывают 3 replicate |
 | Системный промпт | Стандартный Claude Code. `--system-prompt` и `--append-system-prompt` не используются |
-| Инструменты | `--allowedTools Read,Glob,Grep,Write,Edit,Bash`, `--disallowedTools WebFetch,WebSearch,Agent`, `--strict-mcp-config`, `--permission-mode acceptEdits` (как в `harness/cli/isolated.ts`) |
+| Инструменты | `--allowedTools Read,Glob,Grep,Write,Edit,Bash`, `--disallowedTools WebFetch,WebSearch,Agent`, `--strict-mcp-config`, `--permission-mode acceptEdits`, `--output-format stream-json --verbose` (как в `harness/cli/isolated.ts`) |
 | Настройки и память | Каждый раз свежий tmpfs-home: без user settings, memory и истории. Project-настройки только из пакета: guard, `CLAUDE.md`, роль |
 | Сеть и ресурсы | Только egress-proxy к endpoint модели (ISO-01). 3 GB RAM, 512 pids, read-only rootfs, `--max-minutes 30` |
 | Сессия | Один вызов `claude -p` на группу и replicate, без resume и повторных реплик. Лимита ходов в CLI нет, работу ограничивает время |
 | Промпт | C: `prompts/WEIGHT-C.txt`, sha256 `32e289069b2a…`. B: `prompts/WEIGHT-B.txt`, sha256 `86d579f1d7e5…` (хеши блобов в git). B = C плюс последний абзац о доступе к `input/src/`; других различий нет |
-| Пакет C | `npm run harness:context -- WEIGHT --role verifier` от `5a92d4a` |
-| Пакет B | Пакет C плюс `input/src/**` на `5a92d4a`. Без `tests/*.test.ts` (L3), без git и без holdout |
+| Пакет C | `npm run harness:context -- WEIGHT --role verifier` на одобренном SHA. Его входы побайтово равны `5a92d4a` (проверено, см. ниже) |
+| Пакет B | `npm run harness:context -- WEIGHT --role verifier --with-source`: пакет C плюс `input/src/**`, `sourceAccess: true` в manifest. Без `tests/*.test.ts` (L3), без git и без holdout |
 | Время | B_i и C_i выполняются подряд в один день, все 3 replicate укладываются в 7 дней. Если до конца серии сменится образ, версия Claude Code или модель, серия останавливается и это записывается как отклонение |
 
 **Проверка валидности прогона, сверх правил выше:**
@@ -89,7 +89,7 @@
 
 ### Нужно закрыть до первого прогона (обнаружено 2026-12-16)
 
-Пункты 1–4 — правки существующих инструментов, а не новая инфраструктура. Они меняют TCB и требуют одобрения owner'а. До их закрытия B/C не запускаются, даже если R-TOKEN будет принят.
+Пункты 1–4 — правки существующих инструментов, а не новая инфраструктура. Они меняют TCB. Owner одобрил их и выбор модели 2026-12-16. Правки сделаны в ветке `harness/prerun-bc`. До одобрения финального SHA ветки owner'ом B/C не запускаются, даже если R-TOKEN будет принят.
 
 1. **Нет typecheck в образе.** В `harness-agent:2.1.310` нет `tsc`, `@types/node` и `fast-check`, а установка пакетов в контейнере закрыта egress-политикой. Роль обещает typecheck как единственную обратную связь, а импорт `fast-check` не разрешится.
    - Предложение: добавить в `agent.Dockerfile` закреплённые версии из `package-lock.json` (typescript, @types/node, fast-check) и записать новый image id в эту таблицу.
@@ -139,3 +139,26 @@
 - **Отбор hard-выборки** по признаку «не ловится L1» сделан намеренно и до прогонов B/C. Это условие дизайна, а не подгонка.
 - **Ретроспективность (R3-04).** Спеку писали при существующей реализации.
 - **Оценка локальная** (E1), кооперативная. Подлинность provenance не подтверждена, см. [CHECKPOINT](../CHECKPOINT.md).
+
+### Закрытие пунктов 1–4 (ветка `harness/prerun-bc`, 2026-12-16, без настоящего токена)
+
+| Пункт | Правка | Контроли |
+| --- | --- | --- |
+| 1. Typecheck | `agent.Dockerfile`: typescript, @types/node, fast-check, undici-types, pure-rand с версиями из `package-lock.json`, в `/node_modules`. Новый image id в таблице выше | В контейнере, сеть none, read-only: корректный файл с `#weight`, `fast-check` и `node:test` даёт exit 0 в пакетах C и B. Ошибка типа даёт TS2322, опечатка в модуле — TS2307 (оба exit 2) |
+| 2. Журнал и аудит | `stream-json --verbose` → `isolated-run.jsonl`; аудит → `isolated-run.audit.json` (модель, image id, effort, вызовы инструментов, попытки исполнения); режим `audit` | Самотесты RUN-02/03: 22 команды исполнения отмечаются, 10 команд чтения и typecheck — нет. Неверная или смешанная модель, нет result, ошибка, битая строка, запрещённый инструмент — не ok. CLI `audit` на синтетике: чистый журнал exit 0, `node model.ts` — exit 1 |
+| 3. Пакет B | `harness:context --with-source`, поле `sourceAccess` | CTX-02 (3 теста). Реальные пакеты: B = C + 26 файлов `src/**` (ровно отслеживаемые), хеши общих файлов совпадают, все 31 вход побайтово равны `5a92d4a`, тестов L3 нет. `CLAUDE.md` и `.claude/settings.json` в B и C идентичны |
+| 4. Model и effort | `--model` (полный ID `claude-…`) и `--effort` обязательны; проверка до создания файлов и до чтения токена | RUN-01. CLI без токена: нет флага риска, нет `--model`, алиас `sonnet`, нет или неверный `--effort` — exit 2; корректные аргументы останавливаются на отсутствии токена, артефактов нет |
+
+**Мутационная проверка контролей:**
+
+- отключение детектора исполнения, проверки чужой модели или фильтра `src/` роняет соответствующие самотесты;
+- выжил один мутант: список алиасов дублировал формат `claude-…`, поэтому список удалён.
+
+**Регрессия:**
+
+- `harness:selftest` 61/61;
+- `npm run check` зелёный, L1 47 кейсов проходят;
+- `npm run harness` зелёный, 5/5 проб;
+- ISO-01 на новом образе PASS, оба негативных контроля PASS.
+
+**Не проверено без токена:** соответствие разбора формату реального `stream-json` Claude Code 2.1.310. Его проверяет первый реальный прогон ISO-02: `modelPinned` и журнал аудита. Если формат не совпадёт, ISO-02 не пройдёт, и до B/C нужна техническая правка аудита.

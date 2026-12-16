@@ -12,43 +12,47 @@ export interface ContextManifest {
   feature: string;
   role: "verifier" | "challenger";
   sourceCommit: string;
+  sourceAccess: boolean;   // true only for an explicitly requested package with production source (WEIGHT group B)
   files: { path: string; sha256: string }[];
   packageDigest: string;   // digest over sorted (path, sha256) of copied inputs only
 }
 
 export const sha256 = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
 
-export function selectInputs(cfg: HarnessConfig, feature: string, role: ContextManifest["role"], tracked: readonly string[]): string[] {
+export function selectInputs(cfg: HarnessConfig, feature: string, role: ContextManifest["role"], tracked: readonly string[], withSource = false): string[] {
   const include = cfg.contextPackage.include.map((g) => g.replaceAll("{feature}", feature)
     .replaceAll("{feature_lc}", feature.toLowerCase()).replaceAll("{role}", role));
-  const selected = tracked.filter((f) => matchesAny(f, include) && !matchesAny(f, cfg.contextPackage.deny)).sort();
-  // Defence in depth: never ship production source or developer tests, whatever the config says.
-  const leaked = selected.filter((f) => f.startsWith("src/") || /^tests\/[^/]+\.test\.ts$/.test(f) || f.startsWith(".git/"));
+  const approved = tracked.filter((f) => matchesAny(f, include) && !matchesAny(f, cfg.contextPackage.deny));
+  // Group B of the WEIGHT experiment (prereg): the same package plus production source, on explicit request only.
+  const source = withSource ? tracked.filter((f) => f.startsWith("src/")) : [];
+  const selected = [...new Set([...approved, ...source])].sort();
+  // Defence in depth: never ship developer tests or git metadata, and production source only when requested.
+  const leaked = selected.filter((f) => (!withSource && f.startsWith("src/")) || /^tests\/[^/]+\.test\.ts$/.test(f) || f.startsWith(".git/") || f.includes("/.git/"));
   if (leaked.length) throw new Error("Context package would leak: " + leaked.join(", "));
   return selected;
 }
 
-export function manifestFor(feature: string, role: ContextManifest["role"], sourceCommit: string, files: { path: string; sha256: string }[]): ContextManifest {
+export function manifestFor(feature: string, role: ContextManifest["role"], sourceCommit: string, files: { path: string; sha256: string }[], sourceAccess = false): ContextManifest {
   const sorted = [...files].sort((a, b) => a.path.localeCompare(b.path));
-  return { schema: 1, feature, role, sourceCommit, files: sorted,
+  return { schema: 1, feature, role, sourceCommit, sourceAccess, files: sorted,
     packageDigest: sha256(sorted.map((f) => f.path + "\0" + f.sha256).join("\n")) };
 }
 
 export interface BuildOptions {
   cfg: HarnessConfig; feature: string; role: ContextManifest["role"];
   repoRoot: string; tracked: readonly string[]; sourceCommit: string; out: string;
-  toolVersions: Record<string, string>; guardSource: string;
+  toolVersions: Record<string, string>; guardSource: string; withSource?: boolean;
 }
 
 export function buildPackage(o: BuildOptions): ContextManifest {
-  const inputs = selectInputs(o.cfg, o.feature, o.role, o.tracked);
+  const inputs = selectInputs(o.cfg, o.feature, o.role, o.tracked, o.withSource ?? false);
   const files = inputs.map((path) => {
     const target = join(o.out, "input", path);
     mkdirSync(dirname(target), { recursive: true });
     copyFileSync(join(o.repoRoot, path), target);
     return { path, sha256: sha256(readFileSync(target)) };
   });
-  const manifest = manifestFor(o.feature, o.role, o.sourceCommit, files);
+  const manifest = manifestFor(o.feature, o.role, o.sourceCommit, files, o.withSource ?? false);
   const lc = o.feature.toLowerCase();
   const write = (rel: string, body: string) => { mkdirSync(dirname(join(o.out, rel)), { recursive: true }); writeFileSync(join(o.out, rel), body); };
 

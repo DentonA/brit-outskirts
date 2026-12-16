@@ -57,6 +57,39 @@ test("CTX-01 · built package contains no src, developer tests or git metadata",
   }
 });
 
+test("CTX-02 · group B package = group C package plus src/**, nothing else", () => {
+  const c = selectInputs(cfg, "WEIGHT", "verifier", tracked);
+  const b = selectInputs(cfg, "WEIGHT", "verifier", tracked, true);
+  assert.deepEqual(b.filter((f) => !c.includes(f)), ["src/api/weight.ts", "src/model.ts"]);
+  assert.ok(c.every((f) => b.includes(f)), "B keeps every C input");
+  assert.ok(!b.some((f) => /^tests\/[^/]+\.test\.ts$/.test(f) || f.startsWith("tests/sdk/") || f.startsWith("docs/")), b.join(","));
+  assert.equal(manifestFor("WEIGHT", "verifier", "c0ffee", []).sourceAccess, false);
+  assert.equal(manifestFor("WEIGHT", "verifier", "c0ffee", [], true).sourceAccess, true);
+});
+
+test("CTX-02 · negative: with source, developer tests and git metadata are still refused", () => {
+  const leaky = { ...cfg, contextPackage: { include: ["tests/*.test.ts"], deny: [] } };
+  assert.throws(() => selectInputs(leaky, "WEIGHT", "verifier", tracked, true), /would leak/);
+  assert.throws(() => selectInputs(cfg, "WEIGHT", "verifier", [...tracked, "src/.git/config"], true), /would leak/);
+});
+
+test("CTX-02 · built B package copies src under input/ and records source access", () => {
+  const repo = mkdtempSync(join(tmpdir(), "ctx-repo-"));
+  const out = mkdtempSync(join(tmpdir(), "ctx-out-"));
+  try {
+    for (const f of tracked) { mkdirSync(dirname(join(repo, f)), { recursive: true }); writeFileSync(join(repo, f), "content of " + f); }
+    const m = buildPackage({ cfg, feature: "WEIGHT", role: "verifier", repoRoot: repo, tracked, sourceCommit: "c0ffee",
+      out, toolVersions: { typescript: "5.9.3" }, guardSource: "// guard", withSource: true });
+    assert.ok(existsSync(join(out, "input", "src", "model.ts")));
+    assert.ok(!existsSync(join(out, "input", "tests", "weight.test.ts")));
+    assert.equal(m.sourceAccess, true);
+    assert.ok(m.files.some((f) => f.path === "src/model.ts"));
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+    rmSync(out, { recursive: true, force: true });
+  }
+});
+
 function listFiles(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? listFiles(join(dir, e.name)) : [join(dir, e.name)]);
 }
