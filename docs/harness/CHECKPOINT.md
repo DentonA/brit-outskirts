@@ -46,4 +46,4 @@
 
 ## Точный следующий шаг
 
-Незаблокированных задач Phase 2–3 без настоящего токена не осталось. Следующий шаг — решение owner'а по R-TOKEN (или альтернативному способу запуска агентов B/C). После принятия: ISO-02 (`npm run harness:isolated -- iso02 ..\.harness-ctx\ISO02-run1 --owner-accepted-token-risk`, инструкция в [isolation.md](isolation.md)), затем первый replicate B/C по prereg. Параллельно owner может выполнить GH-спайки Phase 0.
+Незаблокированных задач Phase 2–3 без настоящего токена не осталось. Следующий шаг — решение owner'а по R-TOKEN (или альтернативному способу запуска агентов B/C). После принятия: ISO-02 (`npm run harness:isolated -- iso02 ..\.harness-ctx\ISO02-run1 --owner-accepted-token-risk --model claude-sonnet-5-5`, инструкция в [isolation.md](isolation.md)), затем закрыть пункты «Нужно закрыть до первого прогона» в prereg (typecheck в образе, журнал инструментов и `--effort`, пакет B; правки TCB с одобрением owner), затем первый replicate B/C. Параллельно owner может выполнить GH-спайки Phase 0.
