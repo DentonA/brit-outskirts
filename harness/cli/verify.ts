@@ -4,15 +4,14 @@
 // provenance and writes an E1 evidence record to test-results/evidence-<FEATURE>.json.
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { relative } from "node:path";
+import { checkOutput } from "./import.ts";
 import { sha256 } from "../core/digest.ts";
-import { matchesAny } from "../core/config.ts";
 import { randomUUID } from "node:crypto";
-import { evaluateManifest, evaluateRun, parseRunLog, type Finding, type RunContext } from "../core/manifest-eval.ts";
+import { evaluateRun, parseRunLog, type Finding, type RunContext } from "../core/manifest-eval.ts";
 import type { EvidenceRecord } from "../core/evidence.ts";
 import { headState, workingFiles } from "../profiles/git/changes.ts";
 import { scanTestSource } from "../profiles/typescript-node/static-scan.ts";
-import { digestOf, featureDigests, featureFiles } from "../profiles/typescript-node/target.ts";
+import { digestOf, featureDigests, featureFiles, manifestFindings } from "../profiles/typescript-node/target.ts";
 
 type AnyFinding = Pick<Finding, "case" | "detail"> & { code: string };
 
@@ -23,17 +22,27 @@ if (!feature) { console.error("usage: harness:verify -- <FEATURE>"); process.exi
 const files = workingFiles();
 const ff = featureFiles(feature, files);
 const findings: AnyFinding[] = [];
+const l1 = ff.manifests.find(m => m.path.startsWith("tests/protected/"))?.manifest;
+if (l1 && (l1.feature !== feature || l1.level !== "L1" || l1.files.length !== 1 || l1.files[0] !== `tests/protected/${feature}.test.ts`)) {
+  findings.push({ code: "INVALID_MANIFEST", detail: "wrong L1 feature, level or file scope" });
+}
 if (!ff.manifests.length) findings.push({ code: "NO_MANIFEST", detail: `no manifest for ${feature}` });
 
 // Frozen L2 bundle: the imported tests must still be what the verifier produced (R3-09).
 const provenancePath = `tests/independent/${feature}/provenance.json`;
+const independent = `tests/independent/${feature}`;
+if (existsSync(independent)) {
+  const bundle = checkOutput(independent, feature, true);
+  for (const p of bundle.problems) findings.push({ code: "INVALID_MANIFEST", detail: p.detail });
+  if (!existsSync(provenancePath)) findings.push({ code: "NO_PROVENANCE", detail: provenancePath });
+}
 if (existsSync(provenancePath)) {
-  const prov = JSON.parse(readFileSync(provenancePath, "utf8")) as { frozen: { files: string[]; digest: string } };
-  const missing = prov.frozen.files.filter((f) => !files.includes(f));
-  const now = missing.length ? "missing files" : digestOf(prov.frozen.files);
-  if (now !== prov.frozen.digest) findings.push({ code: "FROZEN_BUNDLE_CHANGED", detail: `L2 bundle differs from provenance (${missing.length ? missing.join(", ") : "content"}); semantic changes need owner approval and a new freeze` });
-} else if (ff.manifests.some((m) => m.manifest.level === "L2")) {
-  findings.push({ code: "NO_PROVENANCE", detail: `${provenancePath} missing` });
+  const prov = JSON.parse(readFileSync(provenancePath, "utf8")) as { feature: string; role: string; frozen: { files: string[]; digest: string } };
+  const actual = files.filter(f => f.startsWith(independent + "/") && f !== provenancePath).sort();
+  if (prov.feature !== feature || prov.role !== "verifier" || JSON.stringify(actual) !== JSON.stringify(prov.frozen.files)
+    || digestOf(actual) !== prov.frozen.digest) {
+    findings.push({ code: "FROZEN_BUNDLE_CHANGED", detail: "L2 identity, files or content differ from provenance" });
+  }
 }
 
 for (const f of ff.testFiles) for (const s of scanTestSource(f, readFileSync(f, "utf8"))) {
@@ -46,7 +55,8 @@ const before = featureDigests(ff);
 const runId = randomUUID();
 const eventsPath = `test-results/events-${feature}.jsonl`;
 let ctx: RunContext = { expectedRunId: runId, exitCode: null, signal: null };
-if (ff.testFiles.length) {
+const runnable = !findings.length && ff.testFiles.length > 0;
+if (runnable) {
   mkdirSync("test-results", { recursive: true });
   const run = spawnSync(process.execPath, [
     "--import", "tsx", "--test",
@@ -57,18 +67,13 @@ if (ff.testFiles.length) {
   if (run.error) findings.push({ code: "RUNNER_ERROR", detail: String(run.error) });
   ctx = { expectedRunId: runId, exitCode: run.status, signal: run.signal };
 }
-const after = featureDigests(ff);
+const after = featureDigests(featureFiles(feature, workingFiles()));
 if (JSON.stringify(before) !== JSON.stringify(after)) findings.push({ code: "CHANGED_DURING_RUN", detail: "inputs changed while the suite ran" });
 
-const jsonl = existsSync(eventsPath) ? readFileSync(eventsPath, "utf8") : null;
+const jsonl = runnable && existsSync(eventsPath) ? readFileSync(eventsPath, "utf8") : null;
 const log = parseRunLog(jsonl);
-if (ff.testFiles.length) findings.push(...evaluateRun(ctx, log));
-const rel = (file: string | null) => (file ? relative(process.cwd(), file).replaceAll("\\", "/") : null);
-for (const { path, manifest } of ff.manifests) {
-  for (const f of evaluateManifest(manifest, log, (file) => { const r = rel(file); return r !== null && matchesAny(r, manifest.files); })) {
-    findings.push({ ...f, detail: `[${path}] ${f.detail}` });
-  }
-}
+if (runnable) findings.push(...evaluateRun(ctx, log));
+if (runnable) findings.push(...manifestFindings(ff, log));
 
 const counts: Record<string, number> = {};
 for (const t of log.tests) counts[t.status] = (counts[t.status] ?? 0) + 1;

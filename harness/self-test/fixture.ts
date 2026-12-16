@@ -10,6 +10,7 @@ export function fixture(t: TestContext) {
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const git = (...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
   git("init", "-q");
+  git("config", "core.autocrlf", "false");
   for (const f of ["harness", "harness.yaml", "src", "tests/protected", "tests/sdk", "specs", "contracts", "package.json", "tsconfig.json"]) {
     cpSync(f, join(cwd, f), { recursive: true });
   }

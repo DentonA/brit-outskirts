@@ -29,7 +29,7 @@ export type EvidenceRecord = z.infer<typeof evidenceRecord>;
 export type EvidenceProblem = "MISSING" | "MALFORMED" | "STALE" | "NOT_PASS" | "RUNNER_EXIT";
 
 /** Accepts a record only if it parses, passed, and every digest still matches the current content. */
-export function checkEvidence(raw: unknown, current: EvidenceRecord["target"]): { ok: boolean; problems: { code: EvidenceProblem; detail: string }[] } {
+export function checkEvidence(raw: unknown, current: EvidenceRecord["target"] & { feature?: string }): { ok: boolean; problems: { code: EvidenceProblem; detail: string }[] } {
   if (raw === undefined || raw === null) return { ok: false, problems: [{ code: "MISSING", detail: "no evidence record" }] };
   const parsed = evidenceRecord.safeParse(raw);
   if (!parsed.success) return { ok: false, problems: [{ code: "MALFORMED", detail: parsed.error.issues.map((i) => i.path.join(".") + ": " + i.message).join("; ") }] };
@@ -38,6 +38,13 @@ export function checkEvidence(raw: unknown, current: EvidenceRecord["target"]): 
     if (parsed.data.target[key] !== current[key]) problems.push({ code: "STALE", detail: `${key} changed since the run` });
   }
   if (parsed.data.verdict !== "PASS") problems.push({ code: "NOT_PASS", detail: `verdict ${parsed.data.verdict}` });
+  const { feature, run, verdict, findings } = parsed.data;
+  if (current.feature !== undefined && feature !== current.feature) problems.push({ code: "STALE", detail: "wrong feature" });
+  if (verdict === "PASS" && (findings.length || !run.runId || !run.eventsDigest || run.eventsDigest === "none"
+    || !Number.isSafeInteger(run.counts.pass) || !(run.counts.pass > 0)
+    || Object.entries(run.counts).some(([status, count]) => status !== "pass" && count !== 0))) {
+    problems.push({ code: "MALFORMED", detail: "inconsistent PASS record" });
+  }
   // A PASS verdict next to a failed or killed runner is contradictory: never accept it.
   if (parsed.data.run.exitCode !== 0 || parsed.data.run.signal) problems.push({ code: "RUNNER_EXIT", detail: `exit ${parsed.data.run.exitCode}, signal ${parsed.data.run.signal}` });
   return { ok: problems.length === 0, problems };

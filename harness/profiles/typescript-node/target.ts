@@ -1,10 +1,10 @@
 // Local verification target for one feature: content digests of everything a verdict depends on.
 // The trusted Phase 4 evaluator computes the same from git objects; locally it is informational (E1).
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { bundleDigest } from "../../core/digest.ts";
 import { matchesAny } from "../../core/config.ts";
-import { manifestSchema, type Manifest } from "../../core/manifest-eval.ts";
+import { evaluateManifest, manifestSchema, type Manifest, type RunLog } from "../../core/manifest-eval.ts";
 
 export interface FeatureFiles {
   manifests: { path: string; manifest: Manifest }[];
@@ -28,7 +28,9 @@ export function featureFiles(feature: string, files: readonly string[], root = "
     testFiles: files.filter((f) => matchesAny(f, testGlobs)).sort(),
     spec: files.filter((f) => f.startsWith(`specs/${feature}/`) || f === "specs/schema.ts").sort(),
     contract: files.filter((f) => f === `contracts/${lc}.d.ts` || f === "contracts/sdk.d.ts").sort(),
-    testSupport: files.filter((f) => f.startsWith("tests/sdk/") || f.startsWith(`tests/independent/${feature}/`) || manifests.some((m) => m.path === f)).sort(),
+    testSupport: files.filter((f) => ["package.json", "package-lock.json", "tsconfig.json", "harness.yaml"].includes(f)
+      || /^harness\/(cli|core|profiles\/(git|typescript-node))\/.*\.ts$/.test(f)
+      || f.startsWith("tests/sdk/") || f.startsWith(`tests/independent/${feature}/`) || manifests.some((m) => m.path === f)).sort(),
     sut: files.filter((f) => f.startsWith("src/")).sort(),
   };
 }
@@ -44,4 +46,12 @@ export function featureDigests(ff: FeatureFiles, root = ".") {
     testBundleDigest: digestOf([...new Set([...ff.testFiles, ...ff.testSupport])], root),
     sutDigest: digestOf(ff.sut, root),
   };
+}
+
+// Verify and trace use the same path and case checks for managed suites.
+export function manifestFindings(ff: FeatureFiles, log: RunLog) {
+  return ff.manifests.flatMap(({ path, manifest }) =>
+    evaluateManifest(manifest, log, file => file !== null
+      && matchesAny(relative(process.cwd(), file).replaceAll("\\", "/"), manifest.files))
+      .map(f => ({ ...f, detail: `[${path}] ${f.detail}` })));
 }

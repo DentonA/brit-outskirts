@@ -28,11 +28,25 @@ export function parseRunLog(jsonl: string | null): RunLog {
   if (!jsonl) return log;
   for (const line of jsonl.split(/\r?\n/)) {
     if (!line.trim()) continue;
-    let e: { type: string; name?: string; file?: string | null; status?: RunRecord["status"]; runId?: string | null; failureKind?: RunRecord["failureKind"] };
+    let e: { type: string; name?: string; file?: string | null; status?: RunRecord["status"]; runId?: string | null; counts?: Record<string, number>; failureKind?: RunRecord["failureKind"] };
     try { e = JSON.parse(line); } catch { log.malformed++; continue; }
-    if (e.type === "run:start") { log.started = true; log.runId = e.runId ?? null; }
-    else if (e.type === "run:end") log.ended = true;
-    else if (e.type === "test") log.tests.push({ name: e.name!, file: e.file ?? null, status: e.status!, ...(e.failureKind ? { failureKind: e.failureKind } : {}) });
+    if (!e || log.ended || (!log.started && e.type !== "run:start")) { log.malformed++; continue; }
+    if (e.type === "run:start" && !log.started) {
+      log.started = true;
+      log.runId = e.runId ?? null;
+    } else if (e.type === "run:end") {
+      log.ended = true;
+      if (e.counts !== undefined) {
+        const observed = new Map<string, number>();
+        for (const t of log.tests) observed.set(t.status, (observed.get(t.status) ?? 0) + 1);
+        if (!e.counts || typeof e.counts !== "object" || Array.isArray(e.counts)
+          || Object.entries(e.counts).some(([k, n]) => n !== (observed.get(k) ?? 0))
+          || [...observed.keys()].some(k => !(k in e.counts!))) log.malformed++;
+      }
+    } else if (e.type === "test" && typeof e.name === "string" && (e.file == null || typeof e.file === "string")
+      && e.status && ["pass", "fail", "skip", "todo", "cancelled"].includes(e.status)) {
+      log.tests.push({ name: e.name, file: e.file ?? null, status: e.status, ...(e.failureKind ? { failureKind: e.failureKind } : {}) });
+    } else log.malformed++;
   }
   return log;
 }
@@ -46,7 +60,7 @@ export function evaluateRun(ctx: RunContext, log: RunLog): Finding[] {
   if (ctx.signal) findings.push({ code: "INTERRUPTED", detail: `runner killed by ${ctx.signal}` });
   if (ctx.exitCode !== 0) findings.push({ code: "RUNNER_EXIT", detail: `runner exit code ${ctx.exitCode ?? "none"}` });
   if (log.started && log.runId !== ctx.expectedRunId) findings.push({ code: "STALE_RESULTS", detail: `results belong to run ${log.runId ?? "unknown"}, expected ${ctx.expectedRunId}` });
-  if (log.malformed) findings.push({ code: "MALFORMED_LOG", detail: `${log.malformed} unreadable lines` });
+  if (log.malformed) findings.push({ code: "MALFORMED_LOG", detail: `${log.malformed} invalid events` });
   return findings;
 }
 
