@@ -33,6 +33,21 @@
 2. **Prereg зафиксирована** до первого прогона B/C: [WEIGHT-prereg.md](experiments/WEIGHT-prereg.md). Первичная метрика и пороги Revision 4 на исходной выборке без изменений; вторичная — вклад L2 сверх A∪L1, отдельно по выборкам; digests и коммиты holdout.
 3. `costs.csv` дополнен.
 
+4. **Подготовка B/C слита** (2026-12-16): `harness/prerun-bc` → `harness/phase0` fast-forward на одобренный owner `c62824a` (Codex APPROVE). Регрессия после слияния:
+   - `harness:selftest` 80/80;
+   - `check` 32 + 48;
+   - `npm run harness`, probe 5/5;
+   - classify: 0 forbidden, 6 REQUIRES_REVIEW (локальные `.phase0-canary/`);
+   - `spec:check`;
+   - ISO-01 и оба его контроля;
+   - образ агента на закреплённом id.
+5. **Подготовка оценки Phase 3 без токена** (ветка `harness/phase3-eval`, ждёт одобрения owner):
+   - калькулятор `harness/core/experiment.ts` с self-test EXP-01..08 и 12/12 убитых мутантов;
+   - в holdout `tools/evaluate-suite.ts` с тремя инвариантами: каждый ожидаемый кейс ровно один раз; восстановление в `finally` с побайтной проверкой и отказом стартовать на изменённом worktree; spawn error, таймаут и аварийный выход всегда INVALID. Негативные контроли все проходят;
+   - L1 перепроверен новым инструментом (36/36 совпадают с валидатором);
+   - базовая линия A вычислена, только числа: в [prereg](experiments/WEIGHT-prereg.md);
+   - операционализация расчёта записана в prereg до B/C.
+
 ## Что осталось по Revision 4
 
 - **Phase 3 (WEIGHT)**: прогоны B/C (3 replicate), оценка, отчёт, Decision Gate — **заблокировано R-TOKEN**.
@@ -42,8 +57,17 @@
 ## Блокеры (нужен owner)
 
 - **R-TOKEN не принят.** Поэтому заблокированы ISO-02 и прогоны B/C Phase 3: verifier в контейнере, `harness:import`/`verify` L2, trace, `slices/WEIGHT.md`, Decision Gate Phase 3.
-- **Прежние:** `gh`, spike-репозиторий и Apps для GH-*, приватный GitHub-репозиторий holdout (история уже чистая), удаление `security-canary.yml`.
+- **Одобрение TCB-изменения** `harness/phase3-eval`: калькулятор, его self-test, дополнение prereg.
+- **Прежние:** `gh`, spike-репозиторий и Apps для GH-*, приватный GitHub-репозиторий holdout (история уже чистая), удаление `security-canary.yml`, судьба резервной копии `holdout-pre-clean.bundle`.
 
 ## Точный следующий шаг
 
-Незаблокированных задач Phase 2–3 без настоящего токена не осталось. Следующий шаг — решение owner'а по R-TOKEN (или альтернативному способу запуска агентов B/C). После принятия: ISO-02 (`npm run harness:isolated -- iso02 ..\.harness-ctx\ISO02-run1 --owner-accepted-token-risk --model claude-sonnet-5-5`, инструкция в [isolation.md](isolation.md)), затем первый replicate B/C. Пункты «Нужно закрыть до первого прогона» (typecheck в образе, журнал и аудит, пакет B, обязательные `--model`/`--effort`) закрыты в ветке `harness/prerun-bc`; её финальный SHA ждёт одобрения owner'а и слияния в `harness/phase0`. Параллельно owner может выполнить GH-спайки Phase 0.
+Незаблокированных задач Phase 2–3 без настоящего токена не осталось: A, L1 и калькулятор готовы. Следующий шаг — решение owner'а по R-TOKEN (или альтернативному способу запуска агентов B/C). После принятия: ISO-02 (`npm run harness:isolated -- iso02 ..\.harness-ctx\ISO02-run1 --owner-accepted-token-risk --model claude-sonnet-5-5`, инструкция в [isolation.md](isolation.md)), затем первый replicate B/C. Пункты «Нужно закрыть до первого прогона» закрыты и слиты (`c62824a`). Порядок replicate:
+
+1. Пакеты C и B: `npm run harness:context -- WEIGHT --role verifier [--with-source]`.
+2. Прогон агента: `--model claude-sonnet-5-5 --effort high --max-minutes 30`, файлы промптов из prereg.
+3. `harness:import`: невалидный прогон не импортируется.
+4. В eval worktree: `evaluate-suite.ts --name B1|C1 --files <импортированные тесты>`.
+5. Калькулятор.
+
+Ветка `harness/phase3-eval` ждёт одобрения owner. Параллельно owner может выполнить GH-спайки Phase 0.
