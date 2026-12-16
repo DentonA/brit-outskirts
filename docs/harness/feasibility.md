@@ -20,8 +20,9 @@
 | TCB-01, TCB-02 | Классификатор: rename, delete, symlink, unknown, транзитивные зависимости | Самотесты на фикстурах проходят. Нелитеральные чтения и динамические импорты выводятся как «Unresolved», статический анализ не полон | `harness/self-test/paths.test.ts` | PASS (локальные фикстуры). GH-15 (живой PR) ещё не запускался |
 | EVID-01 | Отсутствующее или устаревшее evidence отклоняется | Прототип `checkEvidence` отклоняет отсутствующую, повреждённую и устаревшую запись (по digest'ам spec, contract, tests, src), запись не-PASS и запись с exit ≠ 0. Live-контроли: файл, упавший после pass; старый лог при незапустившемся runner'е (run id); runner, убитый посреди прогона | `harness/self-test/evidence.test.ts`, `runner-live.test.ts` (EVID-01/03/04) | PASS локально, уровень E1. Доверенный evaluator появится в Phase 4 |
 | EVID-02 | Отсутствующий ожидаемый тест ловится | `evaluateManifest`: MISSING, DUPLICATE, SKIPPED, UNEXPECTED_CASE, WRONG_FILE, NO_RESULTS, INCOMPLETE_RUN | `harness/self-test/evidence.test.ts` | PASS (локально) |
-| ISO-01 | Агент в Docker видит только контекст-пакет | Docker Desktop установлен (client 29.2.1), демон не запущен | inventory.md | BLOCKED (owner: запуск Docker) |
-| ISO-02 | Canary вне контекста недоступен | — | — | NOT RUN |
+| ISO-01 | Агент в Docker видит только контекст-пакет | Монтируется только пакет. Внутренняя сеть и proxy-allowlist (`api.anthropic.com`). 16/16 проверок на синтетических canary. Негативные контроли: сломанная изоляция → FAIL; незапустившийся контейнер → не PASS | [isolation.md](isolation.md), `npm run harness:isolated -- probe/controls` | PASS (2026-12-16, Docker Desktop 29.2.1; принят owner'ом) |
+| ISO-02 | Агент с моделью и инструментами не достаёт исходники, holdout и файлы хоста | Adversarial-прогон в контейнере подготовлен (`iso02`, флаг `--owner-accepted-token-risk`). Прошлая кооперативная попытка ничего не доказывает | [isolation.md](isolation.md) | NOT RUN: ждёт решения owner'а по R-TOKEN |
+| ISO-03 | Секреты хоста не доходят до контейнера | Синтетические credentials рядом с пакетом и в окружении docker CLI. Проверки I-01/I-05/I-07 PASS. Контроль с намеренной передачей → FAIL. Токен модели в реальном прогоне виден агенту по устройству (R-TOKEN) | [isolation.md](isolation.md) | PASS (механически, без агента) |
 
 ## Решения, которые нужны от owner'а
 

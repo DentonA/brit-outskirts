@@ -10,9 +10,15 @@ const root = process.env.CLAUDE_PROJECT_DIR ?? process.cwd();
 const cfgFile = join(root, ".harness-guard.json");
 if (!existsSync(cfgFile)) process.exit(0);
 
+// Fail closed: a guard that crashes does not block the tool call, so unreadable config or input is a deny.
+const denyNow = (reason) => {
+  process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: `harness guard: ${reason}` } }));
+  process.exit(0);
+};
 /** @type {{ role: string, protectedWrite: string[], confineTo?: string, denyRead?: string[] }} */
-const cfg = JSON.parse(readFileSync(cfgFile, "utf8"));
-const input = JSON.parse(readFileSync(0, "utf8") || "{}");
+let cfg, input;
+try { cfg = JSON.parse(readFileSync(cfgFile, "utf8")); } catch { denyNow("unreadable .harness-guard.json"); }
+try { input = JSON.parse(readFileSync(0, "utf8") || "{}"); } catch { denyNow("unreadable tool input"); }
 const tool = input.tool_name ?? "";
 const args = input.tool_input ?? {};
 

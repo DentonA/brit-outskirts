@@ -60,6 +60,21 @@ test("GUARD-02 · verifier is confined to the package, without git or network", 
   });
 });
 
+test("GUARD-04 · fail closed: unreadable tool input or guard config is denied, not crashed", () => {
+  const raw = (dir: string, stdin: string) => {
+    const r = spawnSync(process.execPath, [guard], { input: stdin, env: { ...process.env, CLAUDE_PROJECT_DIR: dir }, encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout ? JSON.parse(r.stdout).hookSpecificOutput.permissionDecision as string : "allow";
+  };
+  withGuard({ role: "verifier", confineTo: ".", protectedWrite: [] }, (dir) => {
+    assert.equal(raw(dir, '{"tool_name":"Bash","tool_input":{"command":"type C:\\Andrey"}}'), "deny");
+  });
+  withGuard(null, (dir) => {
+    writeFileSync(join(dir, ".harness-guard.json"), "{ not json");
+    assert.equal(raw(dir, JSON.stringify({ tool_name: "Read", tool_input: { file_path: "x" } })), "deny");
+  });
+});
+
 test("GUARD-03 · without a guard config the hook allows everything and writes no audit", () => {
   withGuard(null, (dir) => {
     assert.equal(run(dir, "Edit", { file_path: "tests/independent/x.test.ts" }), "allow");

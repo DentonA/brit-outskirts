@@ -34,7 +34,8 @@
     "test:independent": "node --import tsx --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=./harness/profiles/typescript-node/event-reporter.ts --test-reporter-destination=test-results/events-independent.jsonl \"tests/{protected,independent,controls}/**/*.test.ts\"",
     "harness:verify": "node --import tsx harness/cli/verify.ts",
     "harness:import": "node --import tsx harness/cli/import.ts",
-    "harness:trace": "node --import tsx harness/cli/trace.ts"
+    "harness:trace": "node --import tsx harness/cli/trace.ts",
+    "harness:isolated": "node --import tsx harness/cli/isolated.ts"
   },
   "devDependencies": {
     "@playwright/test": "1.66.0",
