@@ -1,7 +1,7 @@
 feature: WEIGHT
 title: Переносимый вес героя
 version: 2
-status: challenged          # owner decisions of 2026-12-16 applied; openQuestions below await the owner
+status: approved            # owner decisions of 2026-12-16 (Challenger report, Q-WEIGHT-3..6)
 provenance: retrospective   # written after the implementation existed; see model.md "Known risks"
 contract: weight
 
@@ -68,8 +68,8 @@ rules:
       operation that gains weight (moving an item or a pouch with its contents into a carried place,
       buying the crafting kit, taking a pick, mining ore) is refused when it would exceed the limit;
       every other business operation keeps or reduces carried weight and is never refused for weight,
-      also in a legacy over-limit state. Equipping happens only from the pack and a direct transfer does
-      not bypass it; sold and used items cannot be obtained again; crafting, smithing and reinforcing take
+      also in a legacy over-limit state. Equipping happens only through equip, from the pack; a transfer
+      into "equipped" is always refused; sold and used items cannot be obtained again; crafting, smithing and reinforcing take
       materials from the pack only.
     failure: >-
       A refused business operation changes nothing: money, the mine loan flag, the ore vein, every item
@@ -117,7 +117,7 @@ obligations:
   - id: OBL-WEIGHT-8
     rule: WEIGHT-01
     kind: path
-    statement: Moves between carried locations (pack, worn, pockets of carried pouches) are never refused for weight and do not change carried weight.
+    statement: Moves between carried locations (pack and pockets of carried pouches, and taking a worn item off into them) are never refused for weight and do not change carried weight. A transfer into "equipped" is governed by OBL-WEIGHT-13.
   - id: OBL-WEIGHT-9
     rule: WEIGHT-01
     kind: path
@@ -129,7 +129,7 @@ obligations:
   - id: OBL-WEIGHT-11
     rule: WEIGHT-01
     kind: invariant
-    statement: equip, craft, smith, reinforce, sell, unlockVault, advanceDay and moves out of or between carried locations never increase carried weight and are never refused for weight, also in a legacy over-limit state (T-WEIGHT-4). Operations that gain weight are refused in that state.
+    statement: equip, craft, smith, reinforce, sell, unlockVault, advanceDay and moves out of or between carried locations never increase carried weight and are never refused for weight, also in a legacy over-limit state (T-WEIGHT-4). Accepted means the operation took its effect (the item is worn, the pouch reinforced, the item moved, the day number grows by one). Operations that gain weight are refused in that state.
   - id: OBL-WEIGHT-12
     rule: WEIGHT-01
     kind: path
@@ -137,7 +137,7 @@ obligations:
   - id: OBL-WEIGHT-13
     rule: WEIGHT-01
     kind: path
-    statement: An item is equipped only from the pack, and the item it replaces goes to the pack. A direct transfer into "equipped" never puts on an item that equip would refuse (not in the pack, not wearable, or a second item for an occupied slot).
+    statement: An item is equipped only through equip, only from the pack, and the item it replaces goes to the pack. A transfer into "equipped" is always refused, whatever the item and its source (Q-WEIGHT-4), under OBL-WEIGHT-7.
   - id: OBL-WEIGHT-14
     rule: WEIGHT-01
     kind: path
@@ -174,7 +174,7 @@ tables:
       - [carried, non-carried, false, never for weight]
       - [non-carried, non-carried, false, never for weight]
       - [sold or used, anywhere, false, always (OBL-WEIGHT-14)]
-      - [any, "equipped (direct transfer)", true, "whenever equip would refuse (OBL-WEIGHT-13); otherwise as the rows above"]
+      - [any, "equipped (transfer)", false, always (OBL-WEIGHT-13); equip is the only way to put things on]
       - [pouch, any pocket, false, always (structural invariant S1)]
     obligations: [OBL-WEIGHT-3, OBL-WEIGHT-8, OBL-WEIGHT-9, OBL-WEIGHT-12, OBL-WEIGHT-13, OBL-WEIGHT-14]
   - id: T-WEIGHT-3
@@ -226,6 +226,20 @@ tables:
       - [move mug from chest to pack, 21000, refused, 0]
     obligations: [OBL-WEIGHT-9, OBL-WEIGHT-11]
 
+  - id: T-WEIGHT-5
+    title: Equip only through equip; no re-acquisition (L1)
+    columns: [operation, result]
+    rows:
+      - [transfer mug from chest to equipped, refused]
+      - [transfer vest from pack to equipped, refused]
+      - [transfer worn knife to equipped, refused]
+      - [transfer sold brooch to pack, refused]
+      - [transfer sold brooch to chest, refused]
+      - [transfer used key to pack, refused]
+      - [equip machete from pack (knife goes to pack), accepted]
+      - [transfer worn knife to pack, accepted]
+    obligations: [OBL-WEIGHT-8, OBL-WEIGHT-13, OBL-WEIGHT-14]
+
 interactions:
   tracked: [Weight, Money, Inventory, OreStock, Loan, Layout]
   operations:
@@ -241,7 +255,7 @@ interactions:
       cells:
         Weight: { effect: no-impact, why: "both places are carried; never refused for weight (OBL-8)" }
         Money: { effect: no-impact, why: "free" }
-        Inventory: { effect: impact, why: "changes the owner (pack, pocket of a carried pouch; equipped only under OBL-13)" }
+        Inventory: { effect: impact, why: "changes the owner (pack, pocket of a carried pouch); equipped is never a transfer target (OBL-13)" }
         OreStock: { effect: no-impact, why: "unrelated" }
         Loan: { effect: no-impact, why: "unrelated" }
         Layout: { effect: impact, why: "position changes" }
@@ -379,13 +393,21 @@ openQuestions:
       OBL-WEIGHT-14 (PD-WEIGHT-2, sold and used items can be taken back). A clean target must pass the frozen suite
       in Phase 3. Fix both through an implementer PR before the freeze (proposed), or keep them as recorded
       disputes and exclude OBL-13/14 from the experiment's clean-target requirement?
+    answer: Fix both API defects through the implementer and verification cycle before the freeze.
+    answeredBy: owner 2026-12-16
   - id: Q-WEIGHT-4
     text: >-
       What should transfer(x, "equipped") do: always refuse (equip is the only way to put things on; proposed, the UI
       already works that way), or behave exactly like equip (pack only, replaced item to the pack)?
+    answer: Always refused. Equipping only through equip().
+    answeredBy: owner 2026-12-16
   - id: Q-WEIGHT-5
     text: >-
       A precise strike on a vein with stock 1 yields 2 pieces and leaves stock 0 (one strike costs one unit,
       observed in the implementation). Is that the intent?
+    answer: Confirmed. A precise strike yields two pieces and uses one unit of vein stock.
+    answeredBy: owner 2026-12-16
   - id: Q-WEIGHT-6
     text: Accept GAP-WEIGHT-2 (display format outside WEIGHT) and GAP-WEIGHT-3 (selling the loan pick goes to TRADE)?
+    answer: Gaps accepted. The existing Chromium tests are kept.
+    answeredBy: owner 2026-12-16

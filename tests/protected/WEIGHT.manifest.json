@@ -195,6 +195,46 @@
       "id": "WEIGHT-01 · OBL-WEIGHT-11 · T-WEIGHT-4 #14 move mug from chest to pack at 21000 g → refused",
       "rule": "WEIGHT-01",
       "obligation": "OBL-WEIGHT-11"
+    },
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-13 · T-WEIGHT-5 #1 transfer mug from chest to equipped → refused",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-13"
+    },
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-13 · T-WEIGHT-5 #2 transfer vest from pack to equipped → refused",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-13"
+    },
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-13 · T-WEIGHT-5 #3 transfer worn knife to equipped → refused",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-13"
+    },
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-14 · T-WEIGHT-5 #4 transfer sold brooch to pack → refused",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-14"
+    },
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-14 · T-WEIGHT-5 #5 transfer sold brooch to chest → refused",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-14"
+    },
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-14 · T-WEIGHT-5 #6 transfer used key to pack → refused",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-14"
+    },
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-13 · T-WEIGHT-5 #7 equip machete from pack (knife goes to pack) → accepted",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-13"
+    },
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-8 · T-WEIGHT-5 #8 transfer worn knife to pack → accepted",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-8"
     }
   ]
 }
