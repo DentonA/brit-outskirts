@@ -1,0 +1,264 @@
+feature: WEIGHT
+title: Переносимый вес героя
+version: 1
+status: draft
+provenance: retrospective   # written after the implementation existed; see model.md "Known risks"
+contract: weight
+
+data:
+  limitGrams: 20000           # inclusive: exactly 20000 g is allowed
+  gramStep: 10                # every item weight is a multiple of 10 g, so every reachable carried weight is too.
+                              # Boundaries are tested with reachable states (19990 / 20000 / 20010 g); the contract has
+                              # no numeric weight API, so ±1 g checks do not apply.
+  operations:
+    business: [transfer, equip, sell, buy, craft, takePick, extractOre, smith, reinforce, unlockVault, advanceDay]
+    setupOnly: [makeItem]     # builds test states; not a game action, outside every business invariant
+  itemGrams:
+    knife: 350
+    machete: 1200
+    tunic: 450
+    vest: 850
+    shirt: 300
+    boots: 900
+    pants: 500
+    scarf: 100
+    brooch: 50
+    mug: 250
+    leather: 400
+    thread: 50
+    pouch: 300
+    thimble: 10
+    jade: 80
+    swift: 650
+    pick: 3000
+    copper: 1200
+    iron: 1500
+    key: 50
+    clasp: 100
+    blade: 1400
+    lantern: 1000
+  reinforcedPouchExtraGrams: 100      # a reinforced pouch weighs pouch + clasp
+  newGameEquipped: [knife, tunic, pants, boots]
+  craftingKit: { price: 6, contents: [leather, leather, thread] }
+  pick: { merchantPrice: 4, mineLoanOncePerGame: true, mineLoanIsEquipped: true }
+  mining: { normalYield: 1, preciseYield: 2, veinStockCostPerStrike: 1 }
+  recipes:                    # materials are taken from the pack; the product is put into the pack
+    craft: { consumes: { leather: 2, thread: 1 }, produces: pouch }
+    forgeClasp: { consumes: { copper: 2 }, produces: clasp }
+    forgeBlade: { consumes: { iron: 2, copper: 1 }, produces: blade }
+    reinforce: { consumes: { clasp: 1 }, requires: "an unreinforced pouch in the pack or worn" }
+
+rules:
+  - id: WEIGHT-01
+    level: Node
+    statement: >-
+      The hero carries at most limitGrams (inclusive). Carried weight is the sum of items in the pack,
+      items worn (equipped) and items inside the pockets of pouches that are themselves in the pack or
+      worn; a reinforced pouch weighs reinforcedPouchExtraGrams more. Every way of gaining weight
+      (picking up loot or a pouch, buying the crafting kit, taking a pick, mining ore) is refused when it
+      would exceed the limit.
+    failure: >-
+      A refused acquisition changes nothing: money, the mine loan flag, the ore vein, every item
+      (location, position, order) and all counters stay exactly as before. Moving items out of the
+      carried locations is always possible, even when an old save is already over the limit.
+    obligations: [OBL-WEIGHT-1, OBL-WEIGHT-2, OBL-WEIGHT-3, OBL-WEIGHT-4, OBL-WEIGHT-5, OBL-WEIGHT-6, OBL-WEIGHT-7, OBL-WEIGHT-8, OBL-WEIGHT-9, OBL-WEIGHT-10]
+  - id: WEIGHT-02
+    level: Chromium
+    statement: >-
+      The item card shows an item's weight in kilograms (a mug shows 0,25 kg); picking up the mug from
+      the chest raises the hero's weight from 2,2 to 2,45 kg and the value survives a reload.
+    failure: The displayed weight differs from the carried weight or is lost after reload.
+    obligations: []
+
+obligations:
+  - id: OBL-WEIGHT-1
+    rule: WEIGHT-01
+    kind: composition
+    statement: Carried weight equals the sum over the carried locations of T-WEIGHT-1 (pockets only while their pouch is carried; reinforced pouch +100 g).
+  - id: OBL-WEIGHT-2
+    rule: WEIGHT-01
+    kind: invariant
+    statement: A new game carries exactly the weight of newGameEquipped (2200 g).
+  - id: OBL-WEIGHT-3
+    rule: WEIGHT-01
+    kind: boundary
+    statement: Moving an item (or a pouch with its contents) from a non-carried into a carried location succeeds when the result is exactly limitGrams and is refused when the result would be limitGrams + gramStep.
+  - id: OBL-WEIGHT-4
+    rule: WEIGHT-01
+    kind: boundary
+    statement: Buying the crafting kit (850 g) succeeds when the result is exactly limitGrams and is refused at limitGrams + gramStep, even with enough money.
+  - id: OBL-WEIGHT-5
+    rule: WEIGHT-01
+    kind: boundary
+    statement: Taking a pick (3000 g) from the merchant or as the mine loan succeeds when the result is exactly limitGrams and is refused at limitGrams + gramStep.
+  - id: OBL-WEIGHT-6
+    rule: WEIGHT-01
+    kind: boundary
+    statement: Mining adds normalYield or preciseYield pieces of ore; when the whole yield does not fit, nothing is mined (no partial yield) and the vein is untouched.
+  - id: OBL-WEIGHT-7
+    rule: WEIGHT-01
+    kind: frame
+    statement: Every acquisition refused for weight leaves the complete game state deep-equal to the state before the call.
+  - id: OBL-WEIGHT-8
+    rule: WEIGHT-01
+    kind: path
+    statement: Moves between carried locations (pack, worn, pockets of carried pouches) are never refused for weight and do not change carried weight.
+  - id: OBL-WEIGHT-9
+    rule: WEIGHT-01
+    kind: path
+    statement: Moving an item from a carried to a non-carried location is never refused for weight, also when the state is already over the limit.
+  - id: OBL-WEIGHT-10
+    rule: WEIGHT-01
+    kind: invariant
+    statement: From any reachable state at or under the limit, no sequence of business operations (data.operations.business) makes carried weight exceed limitGrams. Setup-only operations (data.operations.setupOnly) are excluded.
+
+tables:
+  - id: T-WEIGHT-1
+    title: Which locations count as carried
+    columns: [location, counted]
+    rows:
+      - [pack, true]
+      - [equipped, true]
+      - [pocket of a pouch that is in the pack, true]
+      - [pocket of a pouch that is equipped, true]
+      - [pocket of a pouch that is in the chest or anywhere else, false]
+      - [chest, false]
+      - [cache, false]
+      - [vault, false]
+      - ["NPC (scout, raider, foreman)", false]
+      - ["guard:<depth>", false]
+      - [sold, false]
+      - [used, false]
+    obligations: [OBL-WEIGHT-1]
+  - id: T-WEIGHT-2
+    title: Weight check by kind of move
+    columns: [from, to, weight checked, refused when]
+    rows:
+      - [non-carried, carried, true, carried + moved weight (incl. pouch contents) > limitGrams]
+      - [carried, carried, false, never for weight]
+      - [carried, non-carried, false, never for weight]
+      - [non-carried, non-carried, false, never for weight]
+    obligations: [OBL-WEIGHT-3, OBL-WEIGHT-8, OBL-WEIGHT-9]
+  - id: T-WEIGHT-3
+    title: Boundary examples (L1)
+    columns: [operation, carried before (g), added (g), result]
+    rows:
+      - [buy crafting kit, 19150, 850, accepted]
+      - [buy crafting kit, 19160, 850, refused]
+      - [take pick from merchant, 17000, 3000, accepted]
+      - [take pick from merchant, 17010, 3000, refused]
+      - [take pick as mine loan, 17000, 3000, accepted]
+      - [take pick as mine loan, 17010, 3000, refused]
+      - [mine copper normally, 18800, 1200, accepted]
+      - [mine copper normally, 18810, 1200, refused]
+      - [mine copper precisely, 17600, 2400, accepted]
+      - [mine copper precisely, 17610, 2400, refused]
+      - [mine iron precisely, 17000, 3000, accepted]
+      - [mine iron precisely, 17010, 3000, refused]
+      - [move mug from chest to pack, 19750, 250, accepted]
+      - [move mug from chest to pack, 19760, 250, refused]
+      - [move pouch with 2 thread from chest to pack, 19600, 400, accepted]
+      - [move pouch with 2 thread from chest to pack, 19610, 400, refused]
+      - [move thimble from chest to pack, 19990, 10, accepted]
+      - [move thimble from chest to pack, 20000, 10, refused]
+    obligations: [OBL-WEIGHT-3, OBL-WEIGHT-4, OBL-WEIGHT-5, OBL-WEIGHT-6]
+
+interactions:
+  tracked: [Weight, Money, Inventory, OreStock, Loan]
+  operations:
+    - operation: transfer (into carried)
+      cells:
+        Weight: { effect: impact, why: "adds the lifted weight; checked against the limit" }
+        Money: { effect: no-impact, why: "moving items is free" }
+        Inventory: { effect: impact, why: "changes the item's location" }
+        OreStock: { effect: no-impact, why: "vein untouched" }
+        Loan: { effect: no-impact, why: "loan flag only changed by the mine pick" }
+    - operation: transfer (out of carried)
+      cells:
+        Weight: { effect: impact, why: "decreases; never refused for weight" }
+        Money: { effect: no-impact, why: "moving items is free" }
+        Inventory: { effect: impact, why: "changes the item's location" }
+        OreStock: { effect: no-impact, why: "vein untouched" }
+        Loan: { effect: no-impact, why: "unrelated" }
+    - operation: equip
+      cells:
+        Weight: { effect: no-impact, why: "pack and equipped are both carried" }
+        Money: { effect: no-impact, why: "free" }
+        Inventory: { effect: impact, why: "swaps worn item back into the pack" }
+        OreStock: { effect: no-impact, why: "unrelated" }
+        Loan: { effect: no-impact, why: "unrelated" }
+    - operation: sell
+      cells:
+        Weight: { effect: impact, why: "the sold item leaves the pack (decrease)" }
+        Money: { effect: impact, why: "adds the price" }
+        Inventory: { effect: impact, why: "item becomes sold" }
+        OreStock: { effect: no-impact, why: "unrelated" }
+        Loan: { effect: no-impact, why: "unrelated" }
+    - operation: buy
+      cells:
+        Weight: { effect: impact, why: "adds 850 g; checked" }
+        Money: { effect: impact, why: "costs 6" }
+        Inventory: { effect: impact, why: "adds kit to the pack" }
+        OreStock: { effect: no-impact, why: "unrelated" }
+        Loan: { effect: no-impact, why: "unrelated" }
+    - operation: craft
+      cells:
+        Weight: { effect: UNKNOWN, why: "consumes 850 g and adds a 300 g pouch; is a net decrease guaranteed for every recipe?" }
+        Money: { effect: no-impact, why: "crafting is free" }
+        Inventory: { effect: impact, why: "kit used, pouch added" }
+        OreStock: { effect: no-impact, why: "unrelated" }
+        Loan: { effect: no-impact, why: "unrelated" }
+    - operation: takePick
+      cells:
+        Weight: { effect: impact, why: "adds 3000 g; checked" }
+        Money: { effect: impact, why: "merchant pick costs 4" }
+        Inventory: { effect: impact, why: "pick added (worn when loaned)" }
+        OreStock: { effect: no-impact, why: "unrelated" }
+        Loan: { effect: impact, why: "mine loan can be taken once" }
+    - operation: extractOre
+      cells:
+        Weight: { effect: impact, why: "adds yield × ore weight; checked" }
+        Money: { effect: no-impact, why: "free" }
+        Inventory: { effect: impact, why: "ore added to the pack" }
+        OreStock: { effect: impact, why: "one unit per strike" }
+        Loan: { effect: no-impact, why: "unrelated" }
+    - operation: smith
+      cells:
+        Weight: { effect: UNKNOWN, why: "consumes ore from the pack and adds the product; net decrease for current recipes?" }
+        Money: { effect: no-impact, why: "free" }
+        Inventory: { effect: impact, why: "ore used, product added" }
+        OreStock: { effect: no-impact, why: "vein untouched" }
+        Loan: { effect: no-impact, why: "unrelated" }
+    - operation: reinforce
+      cells:
+        Weight: { effect: UNKNOWN, why: "clasp leaves the pack (−100 g) while the pouch gains +100 g; must the pouch be carried?" }
+        Money: { effect: no-impact, why: "free" }
+        Inventory: { effect: impact, why: "clasp used, pouch reinforced" }
+        OreStock: { effect: no-impact, why: "unrelated" }
+        Loan: { effect: no-impact, why: "unrelated" }
+    - operation: unlockVault
+      cells:
+        Weight: { effect: impact, why: "consumes a carried key (decrease); vault loot appears in the vault, not carried" }
+        Money: { effect: no-impact, why: "free" }
+        Inventory: { effect: impact, why: "key used, vault items created" }
+        OreStock: { effect: no-impact, why: "unrelated" }
+        Loan: { effect: no-impact, why: "unrelated" }
+    - operation: advanceDay
+      cells:
+        Weight: { effect: UNKNOWN, why: "removes sold/used/expired items and restocks the chest; can it touch carried items?" }
+        Money: { effect: no-impact, why: "unrelated" }
+        Inventory: { effect: impact, why: "expired items removed, chest restocked" }
+        OreStock: { effect: impact, why: "veins replenished" }
+        Loan: { effect: no-impact, why: "loan is per game" }
+
+gaps:
+  - id: GAP-WEIGHT-1
+    text: Combat loot placement, defeat recovery and other UI-only flows live in DOM modules and are not reachable through the facade; only browser tests can observe them.
+  - id: GAP-WEIGHT-2
+    text: WEIGHT-02 (display and persistence) is a Chromium rule; no Node obligations.
+
+openQuestions:
+  - id: Q-WEIGHT-1
+    text: Is any operation other than those in T-WEIGHT-3 allowed to increase carried weight without a check (craft, smith, reinforce, day change)? Proposed answer — no; they may only keep or decrease it.
+  - id: Q-WEIGHT-2
+    text: In an over-limit state (old save), may weight-neutral moves between carried locations still happen? Proposed answer — yes (T-WEIGHT-2).

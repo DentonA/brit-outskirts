@@ -1,0 +1,100 @@
+{
+  "schema": 1,
+  "feature": "WEIGHT",
+  "level": "L1",
+  "files": [
+    "tests/protected/WEIGHT.test.ts"
+  ],
+  "cases": [
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-4 · T-WEIGHT-3 #1 buy crafting kit at 19150 g → accepted",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-4"
+    },
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-4 · T-WEIGHT-3 #2 buy crafting kit at 19160 g → refused",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-4"
+    },
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-5 · T-WEIGHT-3 #3 take pick from merchant at 17000 g → accepted",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-5"
+    },
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-5 · T-WEIGHT-3 #4 take pick from merchant at 17010 g → refused",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-5"
+    },
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-5 · T-WEIGHT-3 #5 take pick as mine loan at 17000 g → accepted",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-5"
+    },
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-5 · T-WEIGHT-3 #6 take pick as mine loan at 17010 g → refused",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-5"
+    },
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-6 · T-WEIGHT-3 #7 mine copper normally at 18800 g → accepted",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-6"
+    },
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-6 · T-WEIGHT-3 #8 mine copper normally at 18810 g → refused",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-6"
+    },
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-6 · T-WEIGHT-3 #9 mine copper precisely at 17600 g → accepted",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-6"
+    },
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-6 · T-WEIGHT-3 #10 mine copper precisely at 17610 g → refused",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-6"
+    },
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-6 · T-WEIGHT-3 #11 mine iron precisely at 17000 g → accepted",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-6"
+    },
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-6 · T-WEIGHT-3 #12 mine iron precisely at 17010 g → refused",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-6"
+    },
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-3 · T-WEIGHT-3 #13 move mug from chest to pack at 19750 g → accepted",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-3"
+    },
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-3 · T-WEIGHT-3 #14 move mug from chest to pack at 19760 g → refused",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-3"
+    },
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-3 · T-WEIGHT-3 #15 move pouch with 2 thread from chest to pack at 19600 g → accepted",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-3"
+    },
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-3 · T-WEIGHT-3 #16 move pouch with 2 thread from chest to pack at 19610 g → refused",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-3"
+    },
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-3 · T-WEIGHT-3 #17 move thimble from chest to pack at 19990 g → accepted",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-3"
+    },
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-3 · T-WEIGHT-3 #18 move thimble from chest to pack at 20000 g → refused",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-3"
+    }
+  ]
+}
