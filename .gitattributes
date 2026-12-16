@@ -1,0 +1,5 @@
+# Keep LF in working trees on every OS so local builds of dist/index.html match CI byte for byte.
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.ico binary
