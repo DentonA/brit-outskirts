@@ -18,7 +18,7 @@
 - **phase0** (`harness/phase0`, pushed): `cd3e2e0`. В нём спека v2 утверждена owner'ом, PD-WEIGHT-1/2 исправлены (`ead2fee`), черновик prereg записан.
 - **holdout** (локальный, не опубликован): `fe7b754`.
   - История очищена от hook logs: старый `f7fd5be` стал `2d5b099`. Деревья совпадают, кроме `logs/`, blob'ов логов не осталось, digest'ы `freeze.json` сходятся.
-  - Резервная копия старой истории (с логами): `C:\Andrey\Projects\.harness-ctx\holdout-pre-clean.bundle`. Удалить, когда owner подтвердит.
+  - Резервная копия старой истории (с логами): `C:\Andrey\holdout-backup\holdout-pre-clean.bundle` (перенесена из `.harness-ctx` 2026-12-16: вне каталогов, из которых монтируются пакеты агентов; `git bundle verify` ok). Хранить до решения owner'а.
 - **eval worktree** `brit-eval-holdout`: detached на `ead2fee`.
 
 ## Исторические результаты до интеграции
