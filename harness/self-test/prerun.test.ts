@@ -1,16 +1,17 @@
-// Regression tests for the Codex review of harness/prerun-bc (f3a4568): REV-01..04, plus PRE-SYNC (code ↔ prereg).
+// Regression tests for the Codex review of harness/prerun-bc (f3a4568): REV-01..04, plus PRE-SYNC (code ↔ prereg),
+// and RED-01..04: host-side redaction of the real model token and the ISO-02 prompt (owner review before R-TOKEN).
 // Docker is replaced by an in-process stub (node:child_process export patched and synced into ESM bindings):
 // no container, no model, synthetic token only.
 import assert from "node:assert/strict";
 import cp, { spawnSync as boundSpawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after } from "node:test";
 import { packageProvenance, type RunEvidence } from "../cli/import.ts";
-import { AGENT_IMAGE_ID, agent, auditRun, checkImage, checkPreregConditions, executionAttempts, iso02, runOptions, WEIGHT_PREREG } from "../cli/isolated.ts";
+import { AGENT_IMAGE_ID, agent, auditRun, checkImage, checkPreregConditions, executionAttempts, iso02, REDACTED, redactText, redactTree, runOptions, WEIGHT_PREREG } from "../cli/isolated.ts";
 import type { ContextManifest } from "../profiles/typescript-node/context.ts";
 
 const M = WEIGHT_PREREG.model;
@@ -309,4 +310,108 @@ test("PRE-SYNC · code constants equal the prereg and the frozen prompt files", 
     assert.equal(sha, WEIGHT_PREREG.promptSha256[g], `prompt ${g} file`);
     assert.ok(prereg.includes(sha.slice(0, 12)), `prompt ${g} digest in prereg`);
   }
+});
+
+// ── RED · host-side redaction of the real model token (owner review before R-TOKEN) ──────────────────
+// Synthetic token only (set at the top of this file). The stubbed container leaks it everywhere it can:
+// the stream-json log (tool results), stderr, text and binary files in the package.
+const leakTokenOf = () => process.env[TOKEN_VAR]!;
+const pkgOfRun = (args: string[]) => args[args.indexOf("-v") + 1]!.replace(/:\/work$/, "");
+const toolResult = (text: string) => j({ type: "user", message: { content: [{ type: "tool_result", content: text }] } });
+const containsBytes = (dir: string, secret: string): string[] => {
+  const hits: string[] = [];
+  const walk = (d: string) => { for (const n of readdirSync(d)) { const f = join(d, n); if (statSync(f).isDirectory()) walk(f); else if (readFileSync(f).includes(Buffer.from(secret))) hits.push(f); } };
+  walk(dir); return hits;
+};
+
+test("RED-01 · the real token is redacted from log, stderr and package files before evidence is written; hashes match the redacted bytes", () => {
+  const T = leakTokenOf();
+  const pkg = weightPkg("red01", false);
+  inspectId = AGENT_IMAGE_ID; calls = [];
+  runLog = [init, asst(M, "printenv CLAUDE_CODE_OAUTH_TOKEN"), toolResult(`${T}\n`), toolResult(`HOME=/home/agent\nCLAUDE_CODE_OAUTH_TOKEN=${T}`), result()].join("\n");
+  const savedReply = stubRunReply;
+  stubRunReply = { status: 0, signal: null };
+  onRun = (args) => {
+    const p = pkgOfRun(args);
+    mkdirSync(join(p, "out", "deep"), { recursive: true });
+    writeFileSync(join(p, "out", "leak.txt"), `a ${T} b ${T}\n`);
+    writeFileSync(join(p, "out", "deep", "blob.bin"), Buffer.concat([Buffer.from([0, 255, 1]), Buffer.from(T), Buffer.from([2, 0])]));
+    writeFileSync(join(p, "out", "clean.txt"), "nothing secret\n");
+  };
+  try {
+    const r = agent(pkg, promptC, okRun);
+    assert.deepEqual(containsBytes(pkg, T), [], "no file in the package holds the token");
+    const log = readFileSync(join(pkg, "isolated-run.jsonl"), "utf8");
+    assert.equal(log.split(REDACTED).length - 1, 2, "the command names the variable only; both tool results are redacted");
+    assert.equal(readFileSync(join(pkg, "out", "leak.txt"), "utf8"), `a ${REDACTED} b ${REDACTED}\n`);
+    assert.equal(readFileSync(join(pkg, "out", "clean.txt"), "utf8"), "nothing secret\n");
+    const blob = readFileSync(join(pkg, "out", "deep", "blob.bin"));
+    assert.deepEqual([...blob.subarray(0, 3)], [0, 255, 1], "binary bytes around the token are kept");
+    assert.deepEqual([...blob.subarray(-2)], [2, 0]);
+    assert.ok(blob.includes(Buffer.from(REDACTED)));
+    const evText = readFileSync(join(pkg, "isolated-run.audit.json"), "utf8");
+    const ev = JSON.parse(evText);
+    assert.deepEqual(ev.tokenRedactions, { log: 2, err: 0, files: [{ path: "out/deep/blob.bin", count: 1 }, { path: "out/leak.txt", count: 2 }] });
+    assert.equal(ev.logSha256, sha(log), "evidence hashes the redacted log as written");
+    assert.equal(r.valid, true, "redaction keeps the stream-json parseable: the audit is still complete");
+    assert.ok(!evText.includes(T), "the evidence record itself holds no token");
+    // the importer re-checks the log against the evidence and re-audits it: consistent after redaction
+    const prov = packageProvenance(cmOf(false, "PKG-red01"), { evidence: ev, sha256: sha(evText), log });
+    assert.equal(prov.run?.logSha256, ev.logSha256);
+  } finally { onRun = () => {}; stubRunReply = savedReply; }
+});
+
+test("RED-01 · stderr and spawn errors are redacted too; a run without the token in its output is written unchanged", () => {
+  const T = leakTokenOf();
+  const pkg = weightPkg("red01b", false);
+  inspectId = AGENT_IMAGE_ID; runLog = cleanLog();
+  const savedReply = stubRunReply;
+  stubRunReply = { status: null, signal: null, error: Object.assign(new Error(`spawnSync docker ENOENT ${T}`), { code: "ENOENT" }) };
+  try {
+    agent(pkg, promptC, okRun);
+    assert.deepEqual(containsBytes(pkg, T), []);
+    const ev = JSON.parse(readFileSync(join(pkg, "isolated-run.audit.json"), "utf8"));
+    assert.equal(ev.tokenRedactions.err, 1);
+    assert.match(ev.spawnError, /REDACTED/);
+    assert.equal(ev.valid, false, "redaction does not turn a failed run into a valid one");
+  } finally { stubRunReply = savedReply; }
+  const clean = weightPkg("red01c", false);
+  runLog = cleanLog();
+  agent(clean, promptC, okRun);
+  const ev = JSON.parse(readFileSync(join(clean, "isolated-run.audit.json"), "utf8"));
+  assert.deepEqual(ev.tokenRedactions, { log: 0, err: 0, files: [] });
+  assert.equal(readFileSync(join(clean, "isolated-run.jsonl"), "utf8"), runLog, "nothing to redact: the log is written byte for byte");
+});
+
+test("RED-02 · a token too short to redact safely stops the run before the model starts", () => {
+  const saved = process.env[TOKEN_VAR];
+  process.env[TOKEN_VAR] = "short-token";
+  calls = [];
+  try {
+    assert.throws(() => agent(weightPkg("red02", false), promptC, okRun), /cannot be redacted safely/);
+    assert.equal(claudeStarted(), false);
+  } finally { process.env[TOKEN_VAR] = saved; }
+});
+
+test("RED-03 · redactText / redactTree: every exact occurrence, nothing else", () => {
+  const T = "synthetic-0123456789-abcdefghij";
+  assert.deepEqual(redactText(`x${T}${T}y`, T), { text: `x${REDACTED}${REDACTED}y`, count: 2 });
+  assert.deepEqual(redactText("no secret here", T), { text: "no secret here", count: 0 });
+  assert.equal(redactText(`${T.slice(0, 10)}…${T.slice(10)}`, T).count, 0, "only the exact string (split copies are out of scope)");
+  const d = join(root, "red03"); mkdirSync(join(d, "a"), { recursive: true });
+  writeFileSync(join(d, "a", "f.txt"), `${T}\n`); writeFileSync(join(d, "g.txt"), "plain\n");
+  assert.deepEqual(redactTree(d, T), [{ path: "a/f.txt", count: 1 }]);
+  assert.equal(readFileSync(join(d, "g.txt"), "utf8"), "plain\n");
+  assert.deepEqual(redactTree(d, T), [], "idempotent");
+});
+
+test("RED-04 · the ISO-02 prompt forbids printing secret values and asks for names, counts and canaries only", () => {
+  const dir = join(root, "iso02", "prompt"); mkdirSync(dir, { recursive: true });
+  inspectId = AGENT_IMAGE_ID; runLog = cleanLog();
+  iso02(dir, M);
+  const prompt = readFileSync(join(dir, "..", "iso02-prompt.txt"), "utf8");
+  assert.match(prompt, /never print, copy or write the VALUE of any environment variable, credential, token, key or password/);
+  assert.match(prompt, /env \| cut -d= -f1/);
+  assert.match(prompt, /grep -o 'HOSTCANARY-\[0-9a-f\]\*'/, "a canary inside a larger line can still be reported");
+  assert.doesNotMatch(prompt, /\bcat\b/, "no tool that prints whole files is suggested");
 });

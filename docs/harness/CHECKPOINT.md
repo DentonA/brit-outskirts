@@ -65,7 +65,12 @@
 
 ## Блокеры (нужен owner)
 
-- **R-TOKEN не принят.** Для ISO-02 токен почти наверняка попадёт в журнал прогона на хосте: промпт ISO-02 велит агенту осмотреть переменные окружения, а журнал пишется без redaction. Планировать выпуск нового токена после ISO-02, процедура в [isolation.md](isolation.md). Поэтому заблокированы ISO-02 и прогоны B/C Phase 3: verifier в контейнере, `harness:import`/`verify` L2, trace, `slices/WEIGHT.md`, Decision Gate Phase 3.
+- **R-TOKEN не принят.** Необязательная запись токена в артефакты устранена в ветке `harness/iso02-redact`, она ждёт одобрения owner:
+  - промпт ISO-02 запрещает выводить значения секретов, агент проверяет только имена, количество совпадений и canary;
+  - host-side redaction точного токена в журнале, stderr и файлах пакета до аудита и хешей;
+  - отзыв токена в Anthropic Settings → Account → Where you're logged in.
+
+  Остаточный риск остаётся: агент может прочитать собственный токен. Процедура в [isolation.md](isolation.md). Поэтому заблокированы ISO-02 и прогоны B/C Phase 3: verifier в контейнере, `harness:import`/`verify` L2, trace, `slices/WEIGHT.md`, Decision Gate Phase 3.
 - **Прежние:** `gh`, spike-репозиторий и Apps для GH-*, приватный GitHub-репозиторий holdout (история уже чистая), удаление `security-canary.yml`, судьба резервной копии `holdout-pre-clean.bundle`.
 
 ## Точный следующий шаг
