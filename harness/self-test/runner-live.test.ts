@@ -61,3 +61,22 @@ test("EVID-04 · live: a runner killed mid-run is rejected", () => {
   const m = evaluateManifest(manifest, log, () => true).map((f) => f.code);
   assert.ok(m.includes("NO_RESULTS") || m.includes("INCOMPLETE_RUN"), `manifest findings: ${m.join()}`);
 });
+
+test("EVID-04 · live: assertion failures are told apart from crashes and timeouts", () => {
+  const file = join(dir, "kinds.test.mjs");
+  writeFileSync(file, [
+    'import test from "node:test"; import assert from "node:assert/strict";',
+    'test("X-01 · assertion", () => { assert.equal(1, 2); });',
+    'test("X-01 · crash", () => { null.x; });',
+    'test("X-01 · timeout", { timeout: 50 }, () => new Promise((r) => setTimeout(r, 2000)));',
+  ].join("\n"));
+  const events = join(dir, "kinds.jsonl");
+  run("live-4", runner(events, [file]));
+  const log = parseRunLog(readFileSync(events, "utf8"));
+  assert.equal(log.runId, "live-4", "runner did not start");
+  const by = (n: string) => log.tests.find((t) => t.name === n);
+  assert.deepEqual([by("X-01 · assertion")?.status, by("X-01 · assertion")?.failureKind], ["fail", "assertion"]);
+  assert.deepEqual([by("X-01 · crash")?.status, by("X-01 · crash")?.failureKind], ["fail", "error"]);
+  assert.notEqual(by("X-01 · timeout")?.failureKind, "assertion");
+  assert.ok(by("X-01 · timeout")?.status === "cancelled" || by("X-01 · timeout")?.status === "fail");
+});

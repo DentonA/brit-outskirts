@@ -11,6 +11,8 @@ export interface TestRecord {
   status: "pass" | "fail" | "skip" | "todo" | "cancelled";
   durationMs: number | null;
   error?: string;
+  failure?: { name: string | null; code: string | null; failureType: string | null };
+  failureKind?: "assertion" | "error";
 }
 export type EventLine = { type: "run:start"; at: string; runId: string | null } | TestRecord | { type: "run:end"; at: string; counts: Record<string, number> };
 
@@ -35,7 +37,14 @@ export default async function* events(source: AsyncIterable<TestEvent>) {
       type: "test", name: data.name, file: data.file ?? null, nesting: data.nesting, status,
       durationMs: data.details.duration_ms ?? null,
     };
-    if (status === "fail") record.error = String((failure?.cause as Error | undefined)?.message ?? failure?.message ?? "").slice(0, 500);
+    if (status === "fail") {
+      const cause = failure?.cause as (Error & { code?: string }) | undefined;
+      record.error = String(cause?.message ?? failure?.message ?? "").slice(0, 500);
+      // Distinguishes a semantic assertion failure (AssertionError) from crashes such as TypeError,
+      // import errors or hook failures (failureType), which are infrastructure, not detection.
+      record.failure = { name: cause?.name ?? null, code: cause?.code ?? null, failureType: failure?.failureType ?? null };
+      record.failureKind = cause?.name === "AssertionError" && failure?.failureType === "testCodeFailure" ? "assertion" : "error";
+    }
     yield JSON.stringify(record) + "\n";
   }
   yield JSON.stringify({ type: "run:end", at: new Date().toISOString(), counts }) + "\n";

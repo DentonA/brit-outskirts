@@ -17,7 +17,8 @@ export const manifestSchema = z.strictObject({
 });
 export type Manifest = z.infer<typeof manifestSchema>;
 
-export interface RunRecord { name: string; file: string | null; status: "pass" | "fail" | "skip" | "todo" | "cancelled" }
+/** failureKind: "assertion" = semantic failure of the test's own check; "error" = crash, import, hook or timeout. */
+export interface RunRecord { name: string; file: string | null; status: "pass" | "fail" | "skip" | "todo" | "cancelled"; failureKind?: "assertion" | "error" }
 export interface RunLog { started: boolean; ended: boolean; runId: string | null; malformed: number; tests: RunRecord[] }
 
 export interface Finding { code: "NO_RESULTS" | "INCOMPLETE_RUN" | "RUNNER_EXIT" | "INTERRUPTED" | "STALE_RESULTS" | "MALFORMED_LOG" | "WRONG_FILE" | "MISSING" | "DUPLICATE" | "UNEXPECTED_STATUS" | "SKIPPED" | "UNEXPECTED_CASE" | "DUPLICATE_ID"; case?: string; detail: string }
@@ -27,11 +28,11 @@ export function parseRunLog(jsonl: string | null): RunLog {
   if (!jsonl) return log;
   for (const line of jsonl.split(/\r?\n/)) {
     if (!line.trim()) continue;
-    let e: { type: string; name?: string; file?: string | null; status?: RunRecord["status"]; runId?: string | null };
+    let e: { type: string; name?: string; file?: string | null; status?: RunRecord["status"]; runId?: string | null; failureKind?: RunRecord["failureKind"] };
     try { e = JSON.parse(line); } catch { log.malformed++; continue; }
     if (e.type === "run:start") { log.started = true; log.runId = e.runId ?? null; }
     else if (e.type === "run:end") log.ended = true;
-    else if (e.type === "test") log.tests.push({ name: e.name!, file: e.file ?? null, status: e.status! });
+    else if (e.type === "test") log.tests.push({ name: e.name!, file: e.file ?? null, status: e.status!, ...(e.failureKind ? { failureKind: e.failureKind } : {}) });
   }
   return log;
 }
