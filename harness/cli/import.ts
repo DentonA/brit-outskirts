@@ -27,13 +27,14 @@ export function checkImports(file: string, source: string, lc: string): ImportPr
   return problems;
 }
 
-export function checkOutput(dir: string, feature: string): { problems: ImportProblem[]; files: string[] } {
+export function checkOutput(dir: string, feature: string, frozen = false): { problems: ImportProblem[]; files: string[] } {
   const lc = feature.toLowerCase();
   const problems: ImportProblem[] = [];
   const files: string[] = [];
   for (const name of readdirSync(dir)) {
     const st = lstatSync(join(dir, name));
     if (!st.isFile()) { problems.push({ file: name, detail: "only regular files are allowed (no folders or links)" }); continue; }
+    if (frozen && name === "provenance.json") continue;
     if (!ALLOWED_FILE.test(name)) { problems.push({ file: name, detail: "unexpected file name" }); continue; }
     files.push(name);
     if (name.endsWith(".ts")) problems.push(...checkImports(name, readFileSync(join(dir, name), "utf8"), lc));

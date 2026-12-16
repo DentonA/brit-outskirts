@@ -1,12 +1,14 @@
 // npm run harness:trace -- <FEATURE>
-// Reads the spec, the L1/L2 manifests and every event log in test-results/ (events-*.jsonl, including
-// L3 from `npm test`) and prints rule → obligation → tests → status. Writes test-results/trace-<F>.md.
-import { existsSync, readdirSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
-import { parseRunLog } from "../core/manifest-eval.ts";
+// Only the matching E1 run contributes managed results. Developer tests are informational.
+// Writes test-results/trace-<F>.md.
+import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { sha256 } from "../core/digest.ts";
+import { checkEvidence, evidenceRecord } from "../core/evidence.ts";
+import { evaluateRun, parseRunLog } from "../core/manifest-eval.ts";
 import { buildTrace, type Status } from "../core/trace.ts";
 import { loadSpec } from "./spec-check.ts";
 import { workingFiles } from "../profiles/git/changes.ts";
-import { featureFiles } from "../profiles/typescript-node/target.ts";
+import { featureDigests, featureFiles, manifestFindings } from "../profiles/typescript-node/target.ts";
 
 const feature = process.argv[2];
 if (!feature) { console.error("usage: harness:trace -- <FEATURE>"); process.exit(2); }
@@ -14,13 +16,32 @@ const spec = loadSpec(feature);
 const ff = featureFiles(feature, workingFiles());
 
 const results = new Map<string, Status[]>();
-const logs = existsSync("test-results") ? readdirSync("test-results").filter((f) => /^events-.*\.jsonl$/.test(f)) : [];
-// The feature run and the generic independent run overlap; take each test name from one log only.
-const preferred = logs.sort((a, b) => (a === `events-${feature}.jsonl` ? -1 : b === `events-${feature}.jsonl` ? 1 : a.localeCompare(b)));
-for (const log of preferred) {
-  for (const t of parseRunLog(readFileSync(`test-results/${log}`, "utf8")).tests) {
-    if (results.has(t.name) && log !== preferred[0]) continue;
-    results.set(t.name, [...(results.get(t.name) ?? []), t.status]);
+const logs: string[] = [];
+const managed = new Set(ff.manifests.flatMap(m => m.manifest.cases.map(c => c.id)));
+const events = `events-${feature}.jsonl`;
+const evidence = `test-results/evidence-${feature}.json`;
+if (existsSync(evidence) && existsSync("test-results/" + events)) {
+  const raw = JSON.parse(readFileSync(evidence, "utf8"));
+  const jsonl = readFileSync("test-results/" + events, "utf8");
+  const current = { ...featureDigests(ff), feature, headSha: null, dirty: true };
+  const checked = checkEvidence(raw, current);
+  if (checked.ok) {
+    const { run } = evidenceRecord.parse(raw);
+    const log = parseRunLog(jsonl);
+    if (run.eventsDigest === sha256(jsonl) && run.counts.pass === log.tests.length
+      && log.tests.every(t => t.status === "pass" && managed.has(t.name))
+      && !evaluateRun({ ...run, expectedRunId: run.runId }, log).length
+      && !manifestFindings(ff, log).length) {
+      logs.push(events);
+      for (const t of log.tests) results.set(t.name, [t.status]);
+    }
+  }
+}
+if (!logs.length) console.error("No valid current E1 run. Run harness:verify first.");
+if (existsSync("test-results/events-node.jsonl")) {
+  logs.push("events-node.jsonl (L3 only)");
+  for (const t of parseRunLog(readFileSync("test-results/events-node.jsonl", "utf8")).tests) {
+    if (!managed.has(t.name)) results.set(t.name, [...(results.get(t.name) ?? []), t.status]);
   }
 }
 

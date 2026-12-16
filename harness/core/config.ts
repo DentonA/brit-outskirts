@@ -18,7 +18,11 @@ export const harnessConfig = z.strictObject({
 export type HarnessConfig = z.infer<typeof harnessConfig>;
 
 export function loadConfig(file = "harness.yaml"): HarnessConfig {
-  return harnessConfig.parse(parse(readFileSync(file, "utf8")));
+  return parseConfig(readFileSync(file, "utf8"));
+}
+
+export function parseConfig(source: string): HarnessConfig {
+  return harnessConfig.parse(parse(source));
 }
 
 /** Minimal glob: `**` spans directories, `*` and `?` stay within one segment, `{a,b}` alternates. */

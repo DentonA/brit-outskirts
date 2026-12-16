@@ -205,3 +205,15 @@ rowsOf<Row5>("T-WEIGHT-5").forEach((row, index) => {
     }
   });
 });
+
+test("WEIGHT-01 · OBL-WEIGHT-1 · equipped pouch retains its weight and contents", () => {
+  const s = freshGame();
+  const before = specCarried(s);
+  const [bag] = place(s, "pouch", "pack");
+  place(s, "thread", "pocket-" + bag.id);
+  const expected = before + weights.pouch + weights.thread;
+  assert.equal(carriedGrams(s), expected);
+  assert.equal(equip(s, bag), true);
+  assert.equal(bag.owner, "equipped");
+  assert.equal(carriedGrams(s), expected);
+});

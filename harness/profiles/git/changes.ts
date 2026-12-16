@@ -1,6 +1,6 @@
 // Git adapter: change list with modes, renames and symlinks, from `git diff --raw -z`.
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, lstatSync } from "node:fs";
 import { join } from "node:path";
 import type { Change, ChangeStatus } from "../../core/paths.ts";
 
@@ -28,7 +28,19 @@ export function parseRaw(raw: string): Change[] {
 export function changesSince(base: string, head?: string, cwd = "."): Change[] {
   const mergeBase = git(["merge-base", base, head ?? "HEAD"], cwd).trim();
   const range = head ? [mergeBase, head] : [mergeBase];
-  return parseRaw(git(["diff", "--raw", "-z", "-M", "--no-abbrev", ...range], cwd));
+  const changes = parseRaw(git(["diff", "--raw", "-z", "-M", "--no-abbrev", ...range], cwd));
+  if (!head) {
+    for (const path of git(["ls-files", "-z", "--others", "--exclude-standard"], cwd).split("\0").filter(Boolean)) {
+      changes.push({ status: "A", path, newMode: lstatSync(join(cwd, path)).isSymbolicLink() ? "120000" : "100644" });
+    }
+  }
+  return changes;
+}
+
+export function revisionFiles(ref: string) {
+  const sha = git(["rev-parse", "--verify", "--end-of-options", ref + "^{commit}"]).trim();
+  const files = git(["ls-tree", "-r", "--name-only", "-z", sha]).split("\0").filter(Boolean);
+  return { sha, files, read: (path: string) => git(["show", sha + ":" + path]) };
 }
 
 export function trackedFiles(cwd = "."): string[] {

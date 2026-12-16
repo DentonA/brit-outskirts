@@ -1,7 +1,7 @@
 // Transitive TCB closure for TypeScript/Node: imports and literal file reads reachable from
 // trusted entry points. ts.preProcessFile is only an initial detector (R4): anything it cannot
 // resolve statically is reported, never silently dropped.
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join, posix } from "node:path";
 import ts from "typescript";
 import { matchesAny, type HarnessConfig } from "../../core/config.ts";
@@ -17,9 +17,10 @@ const READ_CALL = /\b(?:readFileSync|readFile|createReadStream)\(\s*(["'`])([^"'
 const DYNAMIC_READ = /\b(?:readFileSync|readFile|createReadStream)\(\s*(?!["'`])[^)]*/g;
 const DYNAMIC_IMPORT = /\bimport\(\s*(?!["'])/g;
 
-export function computeClosure(cfg: HarnessConfig, trackedFiles: readonly string[], root = "."): ClosureReport {
+export function computeClosure(cfg: HarnessConfig, trackedFiles: readonly string[], root = ".", read = (file: string) => readFileSync(join(root, file), "utf8")): ClosureReport {
   const report: ClosureReport = { closure: new Set(), boundaryViolations: [], unresolved: [], packages: new Set() };
-  const imports = packageImports(root);
+  const imports = packageImports(read("package.json"));
+  const available = new Set(trackedFiles);
   const queue = trackedFiles.filter((f) => matchesAny(f, cfg.tcbEntrypoints));
   const seen = new Set<string>();
   while (queue.length) {
@@ -27,9 +28,8 @@ export function computeClosure(cfg: HarnessConfig, trackedFiles: readonly string
     if (seen.has(file)) continue;
     seen.add(file);
     report.closure.add(file);
-    const full = join(root, file);
-    if (!existsSync(full) || !/\.(?:[cm]?[jt]s|tsx)$/.test(file)) continue;
-    const source = readFileSync(full, "utf8");
+    if (!available.has(file) || !/\.(?:[cm]?[jt]s|tsx)$/.test(file)) continue;
+    const source = read(file);
     const specifiers = ts.preProcessFile(source, true, true).importedFiles.map((f) => f.fileName);
     for (const spec of specifiers) {
       const target = resolve(file, spec, imports);
@@ -63,7 +63,7 @@ function resolve(from: string, spec: string, imports: Record<string, string>): s
   return base;
 }
 
-function packageImports(root: string): Record<string, string> {
-  const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { imports?: Record<string, string> };
+function packageImports(source: string): Record<string, string> {
+  const pkg = JSON.parse(source) as { imports?: Record<string, string> };
   return pkg.imports ?? {};
 }
