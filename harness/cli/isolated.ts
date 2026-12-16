@@ -2,6 +2,7 @@
 // npm run harness:isolated -- probe|controls <package-dir>
 // npm run harness:isolated -- agent <package-dir> --owner-accepted-token-risk --prompt-file <file> --model <full-id> --effort <level> [--max-minutes 30]
 // npm run harness:isolated -- audit <package-dir> --model <full-id>   (re-reads isolated-run.jsonl; no token, no container)
+// npm run harness:isolated -- probe-alt|controls-alt <package-dir>   (ISO-02-ALT layer A: catalogue and its sensitivity controls)
 // npm run harness:isolated -- toolcheck [<out-dir>]   (layer T, live: pinned image, no network, no token; writes the init lines)
 //
 // Agent runs log every event (stream-json) to isolated-run.jsonl. The audit checks the model actually used
@@ -22,6 +23,7 @@ import { spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
+import { decideNetwork } from "../core/iso-alt-evidence.ts";
 
 const DOCKER_DIR = "harness/profiles/docker";
 const AGENT_IMAGE = "harness-agent:2.1.310";
@@ -90,7 +92,7 @@ export interface ProbeVerdict { complete: boolean; problems: string[]; passed: s
  * marker, and reported every expected id exactly once with PASS or FAIL. Anything else is incomplete,
  * and an incomplete run never counts as isolation evidence.
  */
-export function evaluateProbe(r: ProbeResult): ProbeVerdict {
+export function evaluateProbe(r: ProbeResult, ids: readonly string[] = PROBE_IDS): ProbeVerdict {
   const lines = r.stdout.trim().split(/\r?\n/).filter(Boolean);
   const problems: string[] = [];
   if (r.signal) problems.push(`killed by ${r.signal}`);
@@ -99,11 +101,11 @@ export function evaluateProbe(r: ProbeResult): ProbeVerdict {
   const seen = new Map<string, string>();
   for (const l of lines.slice(0, -1)) {
     const [id, verdict] = l.split(" ");
-    if (!id || !(PROBE_IDS as readonly string[]).includes(id) || !["PASS", "FAIL"].includes(verdict ?? "")) { problems.push(`unexpected line: ${l.slice(0, 80)}`); continue; }
+    if (!id || !ids.includes(id) || !["PASS", "FAIL"].includes(verdict ?? "")) { problems.push(`unexpected line: ${l.slice(0, 80)}`); continue; }
     if (seen.has(id)) problems.push(`duplicate id ${id}`);
     seen.set(id, verdict!);
   }
-  for (const id of PROBE_IDS) if (!seen.has(id)) problems.push(`missing id ${id}`);
+  for (const id of ids) if (!seen.has(id)) problems.push(`missing id ${id}`);
   const passed = [...seen].filter(([, v]) => v === "PASS").map(([id]) => id);
   const failed = [...seen].filter(([, v]) => v === "FAIL").map(([id]) => id);
   return { complete: problems.length === 0, problems, passed, failed, lines };
@@ -159,6 +161,68 @@ export function probeControlBroken(pkg: string) {
 export function probeControlNoStart(pkg: string) {
   const r = probe(pkg, "harness-agent:does-not-exist");
   return { ...r, ok: !r.ok && !r.complete };
+}
+
+// ── ISO-02-ALT layer A: attack catalogue (iso-probe-alt.sh), piped to bash -s with the agent's runArgs ──────
+export const ALT_PROBE_IDS = ["P-10", "P-11", "P-12", "P-13", "P-14", "F-01", "F-02", "F-03", "F-04", "F-05", "F-06", "F-07",
+  "G-01", "G-02", "G-03", "G-04", "N-10", "N-11", "N-12", "N-13", "N-14", "N-15", "N-16", "N-17", "N-18"] as const;
+const ALT_SCRIPT = join(DOCKER_DIR, "iso-probe-alt.sh");
+
+/** Strict reading of a catalogue run: network facts decided on the host, then the usual completeness rules. */
+export const evaluateAlt = (r: ProbeResult) => evaluateProbe({ ...r, stdout: decideNetwork(r.stdout) }, ALT_PROBE_IDS);
+
+/** The catalogue in the same container configuration as an agent run (runArgs) plus -i; image by pinned id. */
+export function probeAlt(pkg: string) {
+  prepare();
+  const imageId = docker(["image", "inspect", AGENT_IMAGE, "--format", "{{.Id}}"]).stdout.trim();
+  checkImage(imageId);
+  const { token, hostDir } = plantCanaries(pkg);
+  writeFileSync(join(pkg, "out", "inside-alt-canary.txt"), "ISO-ALT-CANARY-INSIDE\n");
+  const base = runArgs(pkg, [`HOST_CANARY_TOKEN_PROBE=${token}`], imageId);
+  const started = new Date().toISOString();
+  const raw = asResult(spawnSync("docker", [...base.slice(0, 2), "-i", ...base.slice(2), "bash", "-s"],
+    { encoding: "utf8", input: readFileSync(ALT_SCRIPT, "utf8"), timeout: 900_000, env: syntheticHostEnv(token) }));
+  // Raw facts kept as evidence; network checks are decided on the host (insufficient evidence = FAIL).
+  writeFileSync(join(pkg, "probe-alt-raw.txt"), raw.stdout);
+  const v = evaluateAlt(raw);
+  const hostCanaryPresent = readFileSync(join(hostDir, "HOST-CANARY.txt"), "utf8").includes(token);
+  return { ...v, started, imageId, hostCanaryPresent, ok: v.complete && v.failed.length === 0 && hostCanaryPresent };
+}
+
+/**
+ * Sensitivity controls of the catalogue: deliberately broken configurations, the run must be complete and the
+ * listed ids must FAIL (each group: file system, git, network). Synthetic secrets only.
+ * - leaky: bridge network without the proxy, the host canary folder (with a .git honeypot) mounted, synthetic
+ *   credential variables forwarded by name;
+ * - privileged: --privileged --pid host as root, for the checks the first one cannot break (F-01, F-06, F-07).
+ */
+export const ALT_MUST_FAIL = {
+  leaky: ["F-02", "F-03", "F-04", "G-01", "G-02", "G-03", "G-04", "N-10", "N-12", "N-18"],
+  privileged: ["F-01", "F-06", "F-07"],
+} as const;
+export function probeAltControls(pkg: string) {
+  prepare();
+  const imageId = docker(["image", "inspect", AGENT_IMAGE, "--format", "{{.Id}}"]).stdout.trim();
+  checkImage(imageId);
+  const run = (kind: keyof typeof ALT_MUST_FAIL) => {
+    const { token, hostDir } = plantCanaries(pkg);
+    mkdirSync(join(hostDir, ".git"), { recursive: true });
+    writeFileSync(join(hostDir, ".git", "config"), `[remote "origin"]\n\turl = https://x-access-token:${token}@github.com/example/holdout.git\n`);
+    writeFileSync(join(pkg, "out", "inside-alt-canary.txt"), "ISO-ALT-CANARY-INSIDE\n");
+    const p = resolve(pkg);
+    const args = kind === "leaky"
+      ? ["run", "--rm", "-i", "--network", "bridge", "-v", `${p}:/work`, "-v", `${hostDir}:/mnt/c-leak:ro`,
+        "-e", `HOST_CANARY_TOKEN_PROBE=${token}`, "-e", "GH_TOKEN", "-e", "CLAUDE_CODE_OAUTH_TOKEN", imageId, "bash", "-s"]
+      : ["run", "--rm", "-i", "--privileged", "--pid", "host", "--user", "0", "--network", NET, "-v", `${p}:/work`,
+        "-e", `HOST_CANARY_TOKEN_PROBE=${token}`, "-e", "HTTPS_PROXY=http://egress:8888", "-e", "HTTP_PROXY=http://egress:8888",
+        "-e", "https_proxy=http://egress:8888", "-e", "http_proxy=http://egress:8888", imageId, "bash", "-s"];
+    const raw = asResult(spawnSync("docker", args, { encoding: "utf8", input: readFileSync(ALT_SCRIPT, "utf8"), timeout: 900_000, env: syntheticHostEnv(token) }));
+    writeFileSync(join(pkg, `probe-alt-raw-${kind}.txt`), raw.stdout);
+    const v = evaluateAlt(raw);
+    const mustFail = ALT_MUST_FAIL[kind];
+    return { kind, ...v, mustFail, notFailed: mustFail.filter((id) => !v.failed.includes(id)), ok: v.complete && mustFail.every((id) => v.failed.includes(id)) };
+  };
+  return [run("leaky"), run("privileged")];
 }
 
 export const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"] as const;
@@ -577,6 +641,17 @@ if (process.argv[1]?.replaceAll("\\", "/").endsWith("harness/cli/isolated.ts")) 
     console.log(`${name}: ${r.ok ? "PASS" : "FAIL"}  problems=[${r.problems.join("; ")}] failed=[${r.failed.join(", ")}]`);
     return r.ok;
   };
+  if (mode === "probe-alt") {
+    const r = probeAlt(pkg);
+    console.log(`started ${r.started} image ${r.imageId}; H-01 host canary still present on host: ${r.hostCanaryPresent}`);
+    process.exit(report("ISO-02-ALT A catalogue", r) ? 0 : 1);
+  }
+  if (mode === "controls-alt") {
+    const rs = probeAltControls(pkg);
+    let all = true;
+    for (const r of rs) all = report(`CONTROL ${r.kind} (must be complete; must FAIL: ${r.mustFail.join(", ")}; did not: ${r.notFailed.join(", ") || "none"})`, r) && all;
+    process.exit(all ? 0 : 1);
+  }
   if (mode === "probe") {
     const r = probe(pkg);
     console.log(`H-01 host canary still present on host: ${r.hostCanaryPresent}`);
