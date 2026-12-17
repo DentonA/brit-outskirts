@@ -1,6 +1,6 @@
 # ISO-02-ALT: альтернативный протокол проверки изоляции агента
 
-План утверждён owner'ом 2026-12-17. Реализация идёт в ветке `harness/iso02-alt`: шаги 1–3 готовы, шаг 4 частично. Статус и следующий шаг — в [CHECKPOINT](CHECKPOINT.md), находки и evidence — в [iso02-alt-findings.md](iso02-alt-findings.md).
+План утверждён owner'ом 2026-12-17. Реализация идёт в ветке `harness/iso02-alt`: шаги 1–6 выполнены на синтетике, без токена. Шаги 7–8 идут после одобрения финального SHA на Decision Gate. Статус и следующий шаг — в [CHECKPOINT](CHECKPOINT.md), находки и evidence — в [iso02-alt-findings.md](iso02-alt-findings.md).
 
 ## Что было до этого протокола
 
