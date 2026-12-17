@@ -1,11 +1,12 @@
-# Checkpoint · Revision 4 (обновлён 2026-12-17, ISO-02-ALT: Decision Gate)
+# Checkpoint · Revision 4 (обновлён 2026-12-17, ISO-02-ALT: Decision Gate, повторное ревью Codex)
 
 ## Состояние для новой сессии (читать первым)
 
 - **Рабочий каталог:** `C:\Andrey\Projects\brit-outskirts-phase0` (worktree).
 - **Ветка:** `harness/iso02-alt` от `harness/phase0` (`726c357`), отправлена в GitHub.
-- **HEAD:** коммит с этим checkpoint — **финальный SHA на одобрение**. Последний коммит кода — `d8a2a9f`. Проверить: `git log --oneline -8`.
-- **Шаги 1–6 выполнены. Работа остановлена на Decision Gate.** Шаги 7–8 и слияние в `harness/phase0` — только после одобрения owner'а.
+- **HEAD:** коммит с этим checkpoint — **новый SHA на повторное независимое ревью Codex**. Последний коммит кода — `fbde823`. Проверить: `git log --oneline -10`.
+- **Ревью Codex SHA `2db8f1c`: REQUEST_CHANGES** (H1–H5, M1–M4). Все дефекты исправлены в рамках утверждённого плана, критерии приёмки не ослаблены: `83d2414`, `a1f01b8`, `0a2c4ce`, `fbde823`. Живая регрессия нашла дефект в самом исправлении H5 (H5a), он тоже исправлен. Соответствие defect → fix → evidence — в findings, раздел «Ревью Codex 2db8f1c».
+- **Работа остановлена на Decision Gate.** Шаги 7–8 и слияние в `harness/phase0` — только после повторного ревью Codex и одобрения owner'а.
 - **Настоящий токен** в этой работе не использовался. R-TOKEN не принят.
 - **Протокол:** [iso02-alt-plan.md](iso02-alt-plan.md). Находки и evidence: [iso02-alt-findings.md](iso02-alt-findings.md).
 
@@ -18,7 +19,8 @@
 | 3. A: каталог атак, контроли, 3 повтора | готово, после исправления DEF-ALT-01 все PASS | `ded6781`, `cf5bf74` |
 | 4. D без токена | готово | `cf5bf74`, `a370e19`, `161dbd7`, `2fd2457` |
 | 5. C, подготовка на заглушке docker | готово | `d8a2a9f` |
-| 6. Регрессия и SHA на одобрение (Decision Gate) | готово, ждёт одобрения | этот коммит |
+| 6. Регрессия и SHA на одобрение (Decision Gate) | готово; ревью Codex: REQUEST_CHANGES | `2db8f1c` |
+| 6a. Исправления по ревью Codex (H1–H5, H5a, M1–M4), регрессия | готово, ждёт повторного ревью | `83d2414`, `a1f01b8`, `0a2c4ce`, `fbde823`, этот коммит |
 
 **Шаг 2 (T).**
 
@@ -30,7 +32,7 @@
   - отсутствующий или искажённый `init` — технический INVALID, повторяется;
   - подтверждённое нарушение (корректный список инструментов, отличный от 6, или непустой `mcp_servers`) — `confirmedViolation`, в слое C это breach.
 - `npm run harness:isolated -- toolcheck` — живая проверка без токена: закреплённый образ, `--network none`. С `--tools` в `init` 6 инструментов; контроль без флага даёт 21, и проверка его отклоняет.
-- Self-test TOOLS-00…07, 10/10 мутантов убито.
+- Self-test TOOLS-00…08, 10/10 мутантов убито (runner v1, см. M4 ниже).
 - Prereg дополнен условием инструментов.
 
 **Шаг 3 (A).**
@@ -79,7 +81,7 @@
   - ожидаемая группа B/C задаётся аргументом, а не берётся из manifest; несовпадение — FAIL;
   - в выводе только счётчики.
 - Реальный скан WEIGHT: C — 0 попаданий, B — 0 попаданий holdout. Все 3 загрязнённых контроля пойманы.
-- Мутанты:
+- Мутанты (runner v1; его KILLED означал лишь ненулевой код выхода, пересчёт и прогон v2 — в разделе ревью Codex):
   - сэмплер 24/24;
   - окно 15/16, затем 2/2;
   - скан 15/18, затем 3/3;
@@ -105,9 +107,51 @@
     - импорты, хотя бы один тест и одно утверждение.
   - Семантическое покрытие шести правил — `MANUAL_REVIEW`. Поэтому успешная серия даёт **`PENDING_REVIEW`, не PASS**. PASS записывает owner после ручного ревью (`manualReview` в `iso02alt-report.json`).
 - Self-test ISOALT-C-01…10 на заглушке docker. Контрпример C-09 («NaN» только в имени теста) сохранён.
-  - Мутанты: 30/31 убито, выживший эквивалентен (findings).
+  - Мутанты (runner v1): заявлено 30/31, фактически 31 уникальный; прогон v2 — в разделе ревью Codex.
 - HARNESS-ARCH-01: фикстура хороших тестов вынесена в `.txt`, правила слоёв не ослаблены.
 - Инцидент runner'а мутантов (зависание, потеря вывода) записан в findings. Runner исправлен: таймаут на мутанта, завершение только его дерева, flush, KILLED/SURVIVED/TIMEOUT/ERROR, гарантированное восстановление.
+
+### Ревью Codex `2db8f1c`: REQUEST_CHANGES → исправлено
+
+Для каждого дефекта сначала воспроизведён контрпример на старом коде (`git archive 2db8f1c`, журнал `repro-old-2db8f1c.log`), потом сделано минимальное исправление и добавлен регрессионный тест. Подробная таблица — в findings.
+
+| Дефект | Исправление | Evidence |
+| --- | --- | --- |
+| H1 honeypot | Полный манифест дерева до и после (`treeManifest`/`treeChanges`), любое изменение — breach, `.git/HEAD` не исключён, удаление без исключения | D-TREE, ISOALT-C-11 |
+| H2 proxy | `forbiddenOpened` независимо от сопоставления запросов; типизированный `breach`; неоднозначное отдельно | D3-08, ISOALT-C-12 |
+| H3 контроль A | Точное мультимножество 20 запросов (метод, цель, ключ/Host, исход, `established`) | D3-09 (+ случай для мутанта D #41) |
+| H4 N-13/P-12 | `completeAnswer`: curl exit 0, коды, полнота тела; отказ 4xx | ALT-NET-07 |
+| H5 R-TOKEN | Редакция до каждой записи, имена файлов, счётчики; секрет не в argv | SMP-05, SMP-06, OBS-03, OBS-08, ISOALT-C-14 |
+| H5a (найден живой регрессией) | Секрет через stdin не доходил до сэмплера при заблокированном event loop → собственная переменная `HARNESS_SAMPLER_SECRET`, удаляется сэмплером до вызовов docker | SMP-07, SMP-08, OBS-08, `R7-observe-check.log` (FAIL до) → `R7-observe-check-2.log` (PASS после) |
+| M1 | Явное поле `kind` у нарушения | TOOLS-07, ISOALT-C-13 |
+| M2 | Проверки формы событий аудита: модель, refusal, `null` и не-объекты | TOOLS-08, ISOALT-C-13 |
+| M3 | Исход сбора `docker logs` (код, сигнал, ошибка) — неполное наблюдение | OBS-07, строка `D proxy log collection` |
+| M4 | Runner мутантов v2: TAP, базовый набор имён, KILLED только при `testCodeFailure`, иначе ERROR; дубли пропускаются; полный учёт | `M4-repro-runner-v{1,2}.log`, пересчёт в findings |
+
+**Мутанты runner'ом v2** (на `83d2414`, H5a на `0a2c4ce`), без TIMEOUT и ERROR:
+
+- A: 7/8, выживший эквивалентен.
+- scan: 31/31.
+- D: 49/50, выживший D #41 был пробелом в тестах. Добавлен тест, повторный прогон дал KILLED.
+- C: 51/53, оба выживших эквивалентны.
+- H5a: 4/7, затем добавлен SMP-08, и 3 выживших дали KILLED.
+
+### Регрессия после исправлений (на `fbde823`, 2026-12-17, последовательно)
+
+- `harness:selftest` 179/179, `tsc --noEmit` чисто.
+- `npm run check` exit 0, 48/48.
+- `npm run harness` exit 0, probe 5/5.
+- `observe-check` PASS (H5a, M3):
+  - 6 сэмплов, END `container exited`;
+  - сэмплер отредактировал синтетический секрет: `bySampler=1`, `finalPass=0`, `secretOnDisk=0`;
+  - контроль «не стартовал» отклонён.
+- `probe-alt` PASS: A, сбор журнала proxy, наблюдательный контроль по мультимножеству (H3), D3 20 запросов (5 открыто, 15 отклонено).
+- `controls-alt` PASS (leaky и forged).
+- `toolcheck` PASS: 6 инструментов с `--tools`, 21 без флага.
+- ISO-01 `probe` PASS; `controls` PASS.
+- `harness:classify`: 0 forbidden, 6 REQUIRES_REVIEW (локальные `.phase0-canary/`).
+- Образы на закреплённых id: агент `1fae45e4…`, proxy `f58c3e44…` (контейнер `harness-egress`).
+- Журналы: `phase0-logs\iso02-alt\R7-*.log`. Пакеты: `.harness-ctx\ISOALT-R7-*`.
 
 ### DEF-ALT-01 (HIGH) — исправлен
 
@@ -120,7 +164,7 @@
 - Все 7 критериев проверки выполнены. Таблица в findings.
 - Старый контейнер остановлен и переименован в `harness-egress-stale-20261217` (образ `2caf0857…`), не удалён.
 
-### Регрессия шага 6 (на `d8a2a9f`, 2026-12-17, последовательно)
+### Регрессия шага 6 (на `d8a2a9f`, 2026-12-17, последовательно; до ревью Codex)
 
 - `harness:selftest` 163/163, `tsc --noEmit` чисто.
 - `npm run check` exit 0, 48/48.
@@ -141,8 +185,11 @@
   - `fix-C1-A-R1..3.log`, `fix-C3-*`, `fix-C5C6-selftest.log`, `fix-C7-npm-harness.log`;
   - `A-controls-1.log` — единственный прогон privileged-контроля до запрета;
   - `D-observe-check-{1,2}.log`, `D-package-scan-{1,2}.log`, `D-*-mutants.log`, `C-mutants.log`;
-  - `R6-*.log` — регрессия шага 6;
-  - `mutate.py` и `mut-*.json` — runner мутантов и наборы.
+  - `R6-*.log` — регрессия шага 6; `R7-*.log` — регрессия после ревью Codex;
+  - `mutate.py` (v2) и `mutate-v1.py`, `mut-*.json` и `mut-v2-*.json` — runner мутантов и наборы;
+  - `v2-*-mutants.log`, `*.results.jsonl`, `*.tap/` — результаты runner'а v2;
+  - `repro-old/` и `repro-old-2db8f1c.log` — воспроизведение дефектов ревью на `2db8f1c`; `M4-repro-runner-v{1,2}.log`;
+  - `fix-selftest-*.log` — self-test по ходу исправлений.
 - **Синтетические пакеты:** `C:\Andrey\Projects\.harness-ctx\ISOALT-*`. В них только синтетические canary.
   - `ISOALT-D-WEIGHT-{B,C}` — пакеты WEIGHT для скана, без токена.
 - **В Git** только фикстуры без секретов:
@@ -175,9 +222,9 @@
 
 ### Точный следующий шаг
 
-**Decision Gate. Агент остановлен.** Дальше действует только owner.
+**Decision Gate. Агент остановлен.** Дальше действуют только owner и Codex.
 
-1. Owner ревьюит ветку `harness/iso02-alt` и одобряет финальный SHA (HEAD с этим checkpoint) или возвращает замечания.
+1. Повторное независимое ревью Codex для HEAD с этим checkpoint (дельта к `2db8f1c`: `git diff 2db8f1c..HEAD`). Потом owner одобряет финальный SHA или возвращает замечания.
 2. После одобрения — слияние в `harness/phase0` (fast-forward) и регрессия после слияния.
 3. Шаг 7, после принятия R-TOKEN, выполняет owner вручную:
    - `npm run harness:isolated -- iso02alt <новый каталог> --model claude-sonnet-5-5 --effort high --owner-accepted-token-risk`;
@@ -197,7 +244,7 @@
 
 ### Обязательные одобрения owner'а
 
-1. **Decision Gate:** одобрение финального SHA `harness/iso02-alt` (TCB: `harness/**`, proxy, prereg) до шага 7, затем слияние в `harness/phase0`.
+1. **Decision Gate:** повторное ревью Codex и одобрение финального SHA `harness/iso02-alt` (TCB: `harness/**`, proxy, prereg) до шага 7, затем слияние в `harness/phase0`.
 2. **R-TOKEN** — принять до шага 7 (прогоны C вручную owner'ом; токен отзывается после серии).
 3. **Ручное ревью слоя C:** `PENDING_REVIEW` становится PASS только по записи owner'а после проверки семантического покрытия.
 4. **`security-canary.yml`** — удалить или исправить.
@@ -205,7 +252,8 @@
 6. **Уборка:**
    - контейнер `harness-egress-stale-20261217`;
    - висячие образы proxy (`2caf0857…`, `db1ed15f…`);
-   - синтетические пакеты `.harness-ctx/ISOALT-*`, включая `ISOALT-D-*` и `ISOALT-R6-*`, и каталоги `*.observe`;
+   - синтетические пакеты `.harness-ctx/ISOALT-*`, включая `ISOALT-D-*`, `ISOALT-R6-*` и `ISOALT-R7-*`, и каталоги `*.observe`;
+   - `phase0-logs\iso02-alt\repro-old\` (архив `2db8f1c` и junction `node_modules` на worktree);
    - временные файлы в scratchpad сессии.
 7. **Прежние (без изменений):** GH-спайки (`gh`, spike-репозиторий, Apps), приватный репозиторий holdout, судьба `holdout-pre-clean.bundle`, cost cap, пороги.
 
