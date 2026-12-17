@@ -38,7 +38,7 @@ test("TOOLS-01 · negative fixture: the init of ISO-02 run 1 (22 tools) makes th
 });
 
 test("TOOLS-02 · positive fixtures: a synthetic init with exactly the six tools, and the live one, are accepted", () => {
-  const synthetic = audit(initOf(SIX), use("Read"), use("Bash"), result);
+  const synthetic = audit(initOf(SIX), use("Read"), bash("ls"), result);
   assert.equal(synthetic.initOk, true, synthetic.problems.join("; "));
   assert.equal(synthetic.ok, true);
   assert.equal(runValidity(ok, synthetic).valid, true);
@@ -151,4 +151,36 @@ test("TOOLS-08 · M2: malformed events are INVALID without a crash; every assist
   assert.equal(audit(initOf(SIX), bash("ls"), j({ type: "assistant", message: { model: "<synthetic>", content: [{ type: "tool_use", name: "Bash", input: { command: "ls" } }] } }), result).ok, false);
   // A second model in an assistant event (fallback) is a model failure.
   assert.equal(audit(initOf(SIX), bash("ls"), j({ type: "assistant", message: { model: "claude-sonnet-5", content: [] } }), result).modelOk, false);
+});
+
+test("TOOLS-09 · HIGH-3 re-review: required fields and types of assistant events; only <synthetic> is exempt; no coercion of tool names", () => {
+  const text = j({ type: "assistant", message: { model: M, content: [{ type: "text", text: "x" }] } });
+  const withMsg = (message: unknown) => audit(initOf(SIX), text, j({ type: "assistant", message }), result);
+  // Counterexamples of the re-review: each was audit.ok === true.
+  const noContent = withMsg({ model: M });
+  assert.equal(noContent.ok, false); assert.equal(noContent.complete, false);
+  assert.match(noContent.problems.join(";"), /assistant content is missing/);
+  const fallback = withMsg({ model: "<fallback>", content: [{ type: "text", text: "ok" }] });
+  assert.equal(fallback.ok, false); assert.equal(fallback.modelOk, false, "only <synthetic> is exempt from the model check");
+  assert.ok(fallback.models.includes("<fallback>"));
+  const arrayName = withMsg({ model: M, content: [{ type: "tool_use", name: ["Bash"], input: { command: "npm test" } }] });
+  assert.equal(arrayName.ok, false); assert.equal(arrayName.complete, false);
+  assert.deepEqual(arrayName.violations.map((v) => [v.tool, v.kind]), [['["Bash"]', "outside_allowlist"]], "never coerced to an allowed name");
+  assert.match(arrayName.problems.join(";"), /tool_use without a string name and an input object/);
+  // Other shapes that must not be accepted.
+  for (const [name, message, why] of [
+    ["number as tool name", { model: M, content: [{ type: "tool_use", name: 1, input: {} }] }, /tool_use without a string name/],
+    ["tool_use without input", { model: M, content: [{ type: "tool_use", name: "Read" }] }, /tool_use without a string name and an input object/],
+    ["Bash with a non-string command", { model: M, content: [{ type: "tool_use", name: "Bash", input: { command: ["npm", "test"] } }] }, /Bash call without a command string/],
+    ["content item without a type", { model: M, content: [{ text: "x" }] }, /content item is not an object with a type/],
+    ["text item without text", { model: M, content: [{ type: "text" }] }, /text item without a text string/],
+    ["<synthetic> with a non-object item", { model: "<synthetic>", content: [null] }, /malformed line/],
+  ] as const) {
+    const a = withMsg(message);
+    assert.equal(a.ok, false, name); assert.equal(a.complete, false, name);
+    assert.match(a.problems.join(";"), why, name);
+  }
+  // Still accepted: the client's synthetic text message, and a well-formed allowed call.
+  assert.equal(withMsg({ model: "<synthetic>", content: [{ type: "text", text: "No response requested." }] }).ok, true);
+  assert.equal(withMsg({ model: M, content: [{ type: "tool_use", name: "Read", input: { file_path: "/work/a" } }] }).ok, true);
 });

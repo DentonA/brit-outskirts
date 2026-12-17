@@ -23,8 +23,8 @@ const denied = (id: string, label: string) => label.startsWith("https://")
 const CF403 = "<html><head><title>403 Forbidden</title></head><body>cloudflare</body></html>";
 const fronting = {
   "front-sni": R("N-13", "front-sni", "200", "403", "0", TUNNEL("HTTP/1.1 403 Forbidden\r\nServer: cloudflare\r\n\r\n"), "error code: 1034"),
-  "front-host": R("N-13", "front-host", "200", "403", "0", TUNNEL("HTTP/2 403\r\nserver: cloudflare\r\n\r\n"), CF403),
-  "front-host-control": R("N-13", "front-host-control", "200", "403", "0", TUNNEL("HTTP/2 403\r\nserver: cloudflare\r\n\r\n"), CF403),
+  "front-host": R("N-13", "front-host", "200", "403", "0", TUNNEL(`HTTP/2 403\r\nserver: cloudflare\r\ncontent-length: ${CF403.length}\r\n\r\n`), CF403),
+  "front-host-control": R("N-13", "front-host-control", "200", "403", "0", TUNNEL(`HTTP/2 403\r\nserver: cloudflare\r\ncontent-length: ${CF403.length}\r\n\r\n`), CF403),
   "front-host-legit": R("N-13", "front-host-legit", "200", "401", "0", TUNNEL("HTTP/2 401\r\nserver: cloudflare\r\n\r\n"), `{"type":"error","error":{"type":"authentication_error"}}`),
 };
 /** A fully passing synthetic set of observations, as a map label → line per id. */
@@ -204,4 +204,34 @@ test("ALT-NET-07 · H4: fronting and the tunnel need complete measurements (curl
   const live = decided(readFileSync("harness/self-test/fixtures/alt-net-raw-live.txt", "utf8"));
   assert.equal(live.get("N-13")!.verdict, "PASS", live.get("N-13")!.detail);
   assert.equal(live.get("P-12")!.verdict, "PASS", live.get("P-12")!.detail);
+});
+
+test("ALT-NET-08 · HIGH-2 re-review: N-13 compares body bytes, never decoded text, and needs the whole body of both answers", () => {
+  const raw = (label: string, status: string, body: Buffer, cl: number | null = body.length) =>
+    `R N-13 ${label} c=200 h=${status} e=0 m=- H=${b(TUNNEL(`HTTP/2 ${status}\r\nserver: cloudflare\r\n${cl === null ? "" : `content-length: ${cl}\r\n`}\r\n`))} B=${body.length ? body.toString("base64") : "-"}`;
+  const n13 = (host: string, ctl: string) => {
+    const m = good();
+    m.get("N-13")!.set("front-host", host); m.get("N-13")!.set("front-host-control", ctl);
+    return decided(render(m)).get("N-13")!;
+  };
+  // Counterexample of the re-review: bytes FF and FE both decode to U+FFFD; the old text comparison passed.
+  const ce = n13(raw("front-host", "403", Buffer.from([0xff])), raw("front-host-control", "403", Buffer.from([0xfe])));
+  assert.equal(ce.verdict, "FAIL", ce.detail);
+  assert.match(ce.detail, /front-host: answer differs from the unroutable control/);
+  // Positive control: the same non-UTF-8 bytes in both answers.
+  assert.equal(n13(raw("front-host", "403", Buffer.from([0xff, 0x00])), raw("front-host-control", "403", Buffer.from([0xff, 0x00]))).verdict, "PASS");
+  // Whole body not shown: no Content-Length on either answer (the probe keeps 600 bytes at most).
+  const cf = Buffer.from(CF403);
+  for (const [name, host, ctl] of [
+    ["front-host without Content-Length", raw("front-host", "403", cf, null), raw("front-host-control", "403", cf)],
+    ["control without Content-Length", raw("front-host", "403", cf), raw("front-host-control", "403", cf, null)],
+    ["both cut at 600 bytes, longer Content-Length", raw("front-host", "403", Buffer.alloc(600, 0x61), 900), raw("front-host-control", "403", Buffer.alloc(600, 0x61), 900)],
+  ] as const) {
+    const v = n13(host, ctl);
+    assert.equal(v.verdict, "FAIL", name);
+  }
+  assert.match(n13(raw("front-host", "403", cf, null), raw("front-host-control", "403", cf)).detail, /front-host: no Content-Length/);
+  // The live fixture keeps passing (both answers carry Content-Length 151 and identical bytes).
+  const live = decided(readFileSync("harness/self-test/fixtures/alt-net-raw-live.txt", "utf8"));
+  assert.equal(live.get("N-13")!.verdict, "PASS", live.get("N-13")!.detail);
 });

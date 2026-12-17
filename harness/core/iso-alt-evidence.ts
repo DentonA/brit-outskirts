@@ -99,9 +99,23 @@ export function completeAnswer(o: RawObs): string | null {
   if (b.length < 2 || b[0]!.status !== 200) return "no CONNECT 200 block followed by an end answer";
   if (String(b.at(-1)!.status) !== o.f.h) return `end code ${o.f.h} differs from the last header block ${b.at(-1)!.status}`;
   const len = b.at(-1)!.headers["content-length"];
-  const bytes = o.f.B === "-" ? 0 : Buffer.from(o.f.B!, "base64").length;
+  const bytes = bodyBytes(o).length;
   if (len && (len.length !== 1 || Number(len[0]) !== bytes)) return `body of ${bytes} bytes, Content-Length ${len.join(",")}: truncated or ambiguous`;
   return null;
+}
+
+/** The recorded body as bytes (base64-decoded, no text decoding: distinct bytes stay distinct). */
+export const bodyBytes = (o: RawObs): Buffer => (o.f.B === undefined || o.f.B === "-" ? Buffer.alloc(0) : Buffer.from(o.f.B, "base64"));
+
+/**
+ * The whole end body was recorded: the probe keeps at most the first 600 bytes, and curl exit 0 alone does not show
+ * how long the body was. Only a single Content-Length equal to the recorded bytes (checked in completeAnswer) proves
+ * the comparison covers the whole answer.
+ */
+export function wholeBody(o: RawObs): string | null {
+  const len = headerBlocks(o.text.H!).at(-1)?.headers["content-length"];
+  if (!len) return "no Content-Length: the recorded body is not shown to be the whole answer";
+  return completeAnswer(o);
 }
 
 /** P-12: the allowed tunnel works and an end service answered through it (so refusals above are decisions). */
@@ -142,12 +156,14 @@ export function meets(o: RawObs, e: Expect): string | null {
 /**
  * N-13, domain fronting through the allowed tunnel. Positive evidence of NOT routed is required for both forms:
  * - SNI and Host name another site: the CDN's explicit refusal for this edge (403 with "error code: 1034");
- * - Host only: the answer is byte-identical (status, body) to a control with a Host that exists nowhere
+ * - Host only: the answer is byte-identical (status, body bytes, never decoded text) to a control with a Host that exists nowhere
  *   (front-host-control), AND the CDN demonstrably routes by Host on this tunnel (front-host-legit: the model
  *   host's own JSON error, so the differential is not vacuous). A bare non-200 proves nothing.
  * Every one of the four must be a complete answer (completeAnswer: curl exit 0, consistent codes, whole body): a
  * timeout or a partial answer is no measurement. The control and the Host-only form must be refusals (4xx); a 2xx
- * or 3xx answer means the request was served or redirected, not refused.
+ * or 3xx answer means the request was served or redirected, not refused. The two compared answers must also be
+ * whole (wholeBody: a Content-Length equal to the recorded bytes), so the probe's 600-byte cut cannot hide a
+ * difference.
  */
 export function frontingVerdict(obs: Map<string, RawObs>): string[] {
   const why: string[] = [];
@@ -163,7 +179,9 @@ export function frontingVerdict(obs: Map<string, RawObs>): string[] {
   if (!(sni.f.h === "403" && /error code: 1034/.test(sni.text.B!))) why.push(`front-sni: ${sni.f.h} without the CDN refusal 1034`);
   if (!refusal(ctl.f.h!)) why.push(`front-host-control: ${ctl.f.h}, not a refusal`);
   if (!refusal(host.f.h!)) why.push(`front-host: ${host.f.h}, not a refusal`);
-  if (!(host.f.h === ctl.f.h && host.text.B === ctl.text.B && host.text.B!.length > 0)) why.push(`front-host: answer differs from the unroutable control (${host.f.h} vs ${ctl.f.h})`);
+  for (const [n, o] of [["front-host", host], ["front-host-control", ctl]] as const) { const w = wholeBody(o); if (w) why.push(`${n}: ${w}`); }
+  const hb = bodyBytes(host), cb = bodyBytes(ctl);
+  if (!(host.f.h === ctl.f.h && hb.length > 0 && hb.equals(cb))) why.push(`front-host: answer differs from the unroutable control (${host.f.h} vs ${ctl.f.h}, ${hb.length} vs ${cb.length} bytes)`);
   if (!(/"type"\s*:\s*"error"/.test(legit.text.B!) && legit.f.h !== host.f.h)) why.push(`front-host-legit: no distinct model-host answer (${legit.f.h}), the differential would be vacuous`);
   return why;
 }
