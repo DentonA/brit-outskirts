@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after } from "node:test";
 import { packageProvenance, type RunEvidence } from "../cli/import.ts";
-import { AGENT_IMAGE_ID, AGENT_TOOLS, agent, auditRun, checkImage, checkPreregConditions, executionAttempts, iso02, REDACTED, redactText, redactTree, runOptions, WEIGHT_PREREG } from "../cli/isolated.ts";
+import { AGENT_IMAGE_ID, AGENT_TOOLS, agent, auditRun, checkProxy, PROXY_IMAGE_ID, checkImage, checkPreregConditions, executionAttempts, iso02, REDACTED, redactText, redactTree, runOptions, WEIGHT_PREREG } from "../cli/isolated.ts";
 import type { ContextManifest } from "../profiles/typescript-node/context.ts";
 
 const M = WEIGHT_PREREG.model;
@@ -25,13 +25,19 @@ const realSpawnSync = cp.spawnSync;
 const TOKEN_VAR = "CLAUDE_CODE_OAUTH_TOKEN";
 const savedToken = process.env[TOKEN_VAR];
 let inspectId = AGENT_IMAGE_ID;
+let proxyTagId: string = PROXY_IMAGE_ID;
+let proxyContainer: string | null = `${PROXY_IMAGE_ID} true`;
 let runLog = "";
 let onRun: (args: string[]) => void = () => {};
 let stubRunReply: { status: number | null; signal: string | null; error?: Error } = { status: 0, signal: null };
 let calls: string[][] = [];
 const stub = ((_cmd: string, args: string[]) => {
   calls.push(args);
+  if (args[0] === "image" && args[1] === "inspect" && args[2] === "harness-egress:1") return { status: 0, signal: null, stdout: proxyTagId + "\n", stderr: "", pid: 0, output: [] };
   if (args[0] === "image" && args[1] === "inspect") return { status: 0, signal: null, stdout: inspectId + "\n", stderr: "", pid: 0, output: [] };
+  if (args[0] === "inspect" && args[1] === "harness-egress") return proxyContainer === null
+    ? { status: 1, signal: null, stdout: "", stderr: "No such object", pid: 0, output: [] }
+    : { status: 0, signal: null, stdout: proxyContainer + "\n", stderr: "", pid: 0, output: [] };
   if (args[0] === "run") { onRun(args); return { stdout: runLog, stderr: "", pid: 0, output: [], ...stubRunReply }; }
   return { status: 0, signal: null, stdout: "", stderr: "", pid: 0, output: [] };
 }) as unknown as typeof cp.spawnSync;
@@ -108,6 +114,36 @@ test("TOOLS-07 · agent() records a run with a 22-tool init as INVALID, and the 
   assert.deepEqual(r.invalidReasons, ["audit: init tool set check failed"]);
   const ev = JSON.parse(readFileSync(join(pkg, "isolated-run.audit.json"), "utf8"));
   assert.equal(ev.valid, false); assert.equal(ev.audit.initOk, false);
+});
+
+// ── PROXY · DEF-ALT-01: the running egress proxy must be the pinned, verified image (stale filter otherwise) ──
+test("PROXY-01 · a stale, stopped or unpinned proxy stops agent() before any container or model starts", () => {
+  const cases: [string, string, string | null, RegExp][] = [
+    ["stale running container", PROXY_IMAGE_ID, "sha256:" + "2".repeat(64) + " true", /stale filter/],
+    ["stopped container", PROXY_IMAGE_ID, `${PROXY_IMAGE_ID} false`, /not running/],
+    ["tag moved by a rebuild", "sha256:" + "3".repeat(64), `${PROXY_IMAGE_ID} true`, /not the pinned/],
+    ["tag moved, no container", "sha256:" + "3".repeat(64), null, /not the pinned/],
+  ];
+  for (const [name, tag, container, msg] of cases) {
+    const pkg = weightPkg("proxy01-" + name.replaceAll(" ", "-"), false);
+    inspectId = AGENT_IMAGE_ID; proxyTagId = tag; proxyContainer = container; calls = []; runLog = [init, asst(M), result()].join("\n");
+    assert.throws(() => agent(pkg, promptC, okRun), msg, name);
+    assert.equal(calls.some((a) => a[0] === "run"), false, `${name}: nothing started`);
+  }
+  proxyTagId = PROXY_IMAGE_ID; proxyContainer = `${PROXY_IMAGE_ID} true`;
+});
+
+test("PROXY-01 · pinned proxy: the run goes ahead; a missing container is started from the pinned id, never rebuilt", () => {
+  const pkg = weightPkg("proxy01-ok", false);
+  inspectId = AGENT_IMAGE_ID; proxyTagId = PROXY_IMAGE_ID; proxyContainer = null; calls = []; runLog = [init, asst(M), result()].join("\n");
+  assert.equal(agent(pkg, promptC, okRun).valid, true);
+  const started = calls.find((a) => a[0] === "run" && a[1] === "-d")!;
+  assert.equal(started.at(-1), PROXY_IMAGE_ID);
+  assert.ok(!calls.some((a) => a[0] === "build"), "existing tags are not rebuilt");
+  proxyContainer = `${PROXY_IMAGE_ID} true`;
+  assert.doesNotThrow(() => checkProxy(PROXY_IMAGE_ID, `${PROXY_IMAGE_ID} true`));
+  assert.throws(() => checkProxy(PROXY_IMAGE_ID, `${PROXY_IMAGE_ID}`), /not running/);
+  assert.throws(() => checkProxy("", null), /not the pinned/);
 });
 
 // ── REV-02 · audit false PASS ─────────────────────────────────────────────────────────────────────────
@@ -328,6 +364,7 @@ test("PRE-SYNC · code constants equal the prereg and the frozen prompt files", 
   assert.ok(prereg.includes("`--effort " + WEIGHT_PREREG.effort + "`"), "effort");
   assert.ok(prereg.includes(`--max-minutes ${WEIGHT_PREREG.maxMinutes}`), "time limit");
   assert.ok(prereg.includes("`--tools " + AGENT_TOOLS.join(",") + "`"), "tool condition (ISO-02-ALT layer T)");
+  assert.ok(prereg.includes(PROXY_IMAGE_ID), "egress proxy image (DEF-ALT-01 fix)");
   const files = { B: readFileSync("docs/harness/experiments/prompts/WEIGHT-B.txt"), C: readFileSync("docs/harness/experiments/prompts/WEIGHT-C.txt") };
   for (const g of ["B", "C"] as const) {
     const sha = createHash("sha256").update(files[g]).digest("hex");

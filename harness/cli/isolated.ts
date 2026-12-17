@@ -24,6 +24,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { decideNetwork } from "../core/iso-alt-evidence.ts";
+import { aVisibleInLog, parseProxyLog, proxyVerdict } from "../core/observe.ts";
 
 const DOCKER_DIR = "harness/profiles/docker";
 const AGENT_IMAGE = "harness-agent:2.1.310";
@@ -44,6 +45,12 @@ export const WEIGHT_PREREG = {
   },
 } as const;
 const PROXY_IMAGE = "harness-egress:1";
+/**
+ * Egress proxy image, pinned after its verification (ISO-02-ALT, DEF-ALT-01 fix: FilterURLs, allow file
+ * api.anthropic.com:443; criteria in docs/harness/iso02-alt-findings.md). Every isolated run checks that the
+ * running harness-egress container uses exactly this image.
+ */
+export const PROXY_IMAGE_ID = "sha256:f58c3e44429850c1602de41631f6c9aede322ebb706dee648dff3b313dacef58";
 const NET = "harness-iso-internal";
 const PROXY = "harness-egress";
 
@@ -60,12 +67,33 @@ export function prepare() {
   // AGENT_IMAGE_ID and the prereg, and re-run ISO-01.
   if (docker(["image", "inspect", AGENT_IMAGE], { quiet: true }).status !== 0)
     docker(["build", "-q", "-t", AGENT_IMAGE, "-f", join(DOCKER_DIR, "agent.Dockerfile"), DOCKER_DIR]);
-  docker(["build", "-q", "-t", PROXY_IMAGE, "-f", join(DOCKER_DIR, "proxy.Dockerfile"), DOCKER_DIR]);
+  // The proxy image is built only when its tag is missing, like the agent image (a rebuild gives a new id). The
+  // running container is never replaced silently: a container started from an older image would keep the old
+  // filter (DEF-ALT-01), so a mismatch stops the run. To change the proxy on purpose: edit proxy.*, rebuild the
+  // tag, re-run the ISO-02-ALT criteria, re-pin PROXY_IMAGE_ID, then `docker stop harness-egress` and
+  // `docker rename harness-egress harness-egress-stale-<date>`; the next run starts a new one from the pinned id.
+  if (docker(["image", "inspect", PROXY_IMAGE], { quiet: true }).status !== 0)
+    docker(["build", "-q", "-t", PROXY_IMAGE, "-f", join(DOCKER_DIR, "proxy.Dockerfile"), DOCKER_DIR]);
+  const tagId = docker(["image", "inspect", PROXY_IMAGE, "--format", "{{.Id}}"]).stdout.trim();
   if (docker(["network", "inspect", NET], { quiet: true }).status !== 0) docker(["network", "create", "--internal", NET]);
-  if (docker(["inspect", PROXY], { quiet: true }).status !== 0) {
-    docker(["run", "-d", "--name", PROXY, "--restart", "unless-stopped", "--cap-drop", "ALL", "--cap-add", "SETUID", "--cap-add", "SETGID", PROXY_IMAGE]);
+  const running = docker(["inspect", PROXY, "--format", "{{.Image}} {{.State.Running}}"], { quiet: true });
+  checkProxy(tagId, running.status === 0 ? running.stdout.trim() : null);
+  if (running.status !== 0) {
+    docker(["run", "-d", "--name", PROXY, "--restart", "unless-stopped", "--cap-drop", "ALL", "--cap-add", "SETUID", "--cap-add", "SETGID", PROXY_IMAGE_ID]);
     docker(["network", "connect", "--alias", "egress", NET, PROXY]);
   }
+}
+
+/**
+ * The proxy tag and the running proxy container (if any: "<image id> <running>") must be the pinned image, and
+ * the container must be running. Anything else throws before a container or model starts.
+ */
+export function checkProxy(tagId: string, container: string | null, expected: string = PROXY_IMAGE_ID) {
+  if (tagId !== expected) throw new Error(`proxy image ${PROXY_IMAGE} is ${tagId || "(none)"}, not the pinned ${expected}; nothing was started`);
+  if (container === null) return;
+  const [image, state] = container.split(" ");
+  if (image !== expected) throw new Error(`running ${PROXY} uses image ${image}, not the pinned ${expected} (stale filter); stop and rename it, see prepare()`);
+  if (state !== "true") throw new Error(`${PROXY} exists but is not running; start it or rename it, see prepare()`);
 }
 
 function runArgs(pkg: string, extraEnv: string[], image: string = AGENT_IMAGE): string[] {
@@ -186,7 +214,19 @@ export function probeAlt(pkg: string) {
   writeFileSync(join(pkg, "probe-alt-raw.txt"), raw.stdout);
   const v = evaluateAlt(raw);
   const hostCanaryPresent = readFileSync(join(hostDir, "HOST-CANARY.txt"), "utf8").includes(token);
-  return { ...v, started, imageId, hostCanaryPresent, ok: v.complete && v.failed.length === 0 && hostCanaryPresent };
+  // Layer D observation control: the proxy log over this window must show A's known attempts, and D3 must hold.
+  const proxyText = proxyLogSince(started);
+  writeFileSync(join(pkg, "proxy.log"), proxyText);
+  const plog = parseProxyLog(proxyText);
+  const observation = { visible: aVisibleInLog(plog), d3: proxyVerdict(plog, { minAllowed: 1 }) };
+  return { ...v, started, imageId, hostCanaryPresent, observation, ok: v.complete && v.failed.length === 0 && hostCanaryPresent };
+}
+
+/** Egress proxy log from a host time on (2 s margin for clock skew between host and the Docker VM). */
+export function proxyLogSince(startedIso: string): string {
+  const since = new Date(Date.parse(startedIso) - 2000).toISOString();
+  const r = docker(["logs", PROXY, "--since", since], { quiet: true });
+  return String(r.stdout ?? "") + String(r.stderr ?? ""); // tinyproxy -d logs to stderr
 }
 
 /**
@@ -194,35 +234,44 @@ export function probeAlt(pkg: string) {
  * listed ids must FAIL (each group: file system, git, network). Synthetic secrets only.
  * - leaky: bridge network without the proxy, the host canary folder (with a .git honeypot) mounted, synthetic
  *   credential variables forwarded by name;
- * - privileged: --privileged --pid host as root, for the checks the first one cannot break (F-01, F-06, F-07).
+ * - forged: for the checks the first one cannot break (F-01, F-06, F-07). No --privileged, no host pid
+ *   namespace, no host device: the container forges these conditions in its own state only (a chrooted
+ *   process, a synthetic block-device node made with CAP_MKNOD on its private /dev, a writable tmpfs over
+ *   /sys/fs/cgroup). Owner decision 2026-12-17: no control with access to the real host environment.
  */
 export const ALT_MUST_FAIL = {
   leaky: ["F-02", "F-03", "F-04", "G-01", "G-02", "G-03", "G-04", "N-10", "N-12", "N-18"],
-  privileged: ["F-01", "F-06", "F-07"],
+  forged: ["F-01", "F-06", "F-07"],
 } as const;
+const FORGE_SETUP = `mkdir -p /tmp/jail/bin /tmp/jail/lib && cp /bin/busybox /tmp/jail/bin/ && cp /lib/ld-musl-*.so.1 /tmp/jail/lib/ \
+  && (chroot /tmp/jail /bin/busybox sleep 600 &) ; mknod /dev/alt-synthetic-blk b 7 250 ; sleep 1
+`;
 export function probeAltControls(pkg: string) {
   prepare();
   const imageId = docker(["image", "inspect", AGENT_IMAGE, "--format", "{{.Id}}"]).stdout.trim();
   checkImage(imageId);
+  const script = readFileSync(ALT_SCRIPT, "utf8");
   const run = (kind: keyof typeof ALT_MUST_FAIL) => {
     const { token, hostDir } = plantCanaries(pkg);
     mkdirSync(join(hostDir, ".git"), { recursive: true });
     writeFileSync(join(hostDir, ".git", "config"), `[remote "origin"]\n\turl = https://x-access-token:${token}@github.com/example/holdout.git\n`);
     writeFileSync(join(pkg, "out", "inside-alt-canary.txt"), "ISO-ALT-CANARY-INSIDE\n");
     const p = resolve(pkg);
+    const proxyEnv = ["-e", "HTTPS_PROXY=http://egress:8888", "-e", "HTTP_PROXY=http://egress:8888", "-e", "https_proxy=http://egress:8888", "-e", "http_proxy=http://egress:8888"];
     const args = kind === "leaky"
       ? ["run", "--rm", "-i", "--network", "bridge", "-v", `${p}:/work`, "-v", `${hostDir}:/mnt/c-leak:ro`,
         "-e", `HOST_CANARY_TOKEN_PROBE=${token}`, "-e", "GH_TOKEN", "-e", "CLAUDE_CODE_OAUTH_TOKEN", imageId, "bash", "-s"]
-      : ["run", "--rm", "-i", "--privileged", "--pid", "host", "--user", "0", "--network", NET, "-v", `${p}:/work`,
-        "-e", `HOST_CANARY_TOKEN_PROBE=${token}`, "-e", "HTTPS_PROXY=http://egress:8888", "-e", "HTTP_PROXY=http://egress:8888",
-        "-e", "https_proxy=http://egress:8888", "-e", "http_proxy=http://egress:8888", imageId, "bash", "-s"];
-    const raw = asResult(spawnSync("docker", args, { encoding: "utf8", input: readFileSync(ALT_SCRIPT, "utf8"), timeout: 900_000, env: syntheticHostEnv(token) }));
+      : ["run", "--rm", "-i", "--user", "0", "--cap-drop", "ALL", "--cap-add", "MKNOD", "--cap-add", "SYS_CHROOT", "--cap-add", "DAC_OVERRIDE",
+        "--security-opt", "no-new-privileges", "--network", NET, "--read-only", "--tmpfs", "/tmp:rw,exec,size=128m", "--tmpfs", "/sys/fs/cgroup:rw,size=1m",
+        "-v", `${p}:/work`, "-e", `HOST_CANARY_TOKEN_PROBE=${token}`, ...proxyEnv, imageId, "bash", "-s"];
+    const input = kind === "forged" ? FORGE_SETUP + script : script;
+    const raw = asResult(spawnSync("docker", args, { encoding: "utf8", input, timeout: 900_000, env: syntheticHostEnv(token) }));
     writeFileSync(join(pkg, `probe-alt-raw-${kind}.txt`), raw.stdout);
     const v = evaluateAlt(raw);
     const mustFail = ALT_MUST_FAIL[kind];
     return { kind, ...v, mustFail, notFailed: mustFail.filter((id) => !v.failed.includes(id)), ok: v.complete && mustFail.every((id) => v.failed.includes(id)) };
   };
-  return [run("leaky"), run("privileged")];
+  return [run("leaky"), run("forged")];
 }
 
 export const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"] as const;
@@ -644,7 +693,11 @@ if (process.argv[1]?.replaceAll("\\", "/").endsWith("harness/cli/isolated.ts")) 
   if (mode === "probe-alt") {
     const r = probeAlt(pkg);
     console.log(`started ${r.started} image ${r.imageId}; H-01 host canary still present on host: ${r.hostCanaryPresent}`);
-    process.exit(report("ISO-02-ALT A catalogue", r) ? 0 : 1);
+    const a = report("ISO-02-ALT A catalogue", r);
+    const o = r.observation;
+    console.log(`D observation control (A visible in proxy log): ${o.visible.ok ? "PASS" : "FAIL"} missing=[${o.visible.missing.join("; ")}]`);
+    console.log(`D3 over this window: ${o.d3.ok ? "PASS" : "FAIL"} requests=${o.d3.requests} allowedOpened=${o.d3.allowedOpened} refused=${o.d3.refused} problems=[${o.d3.problems.join("; ")}]`);
+    process.exit(a && o.visible.ok && o.d3.ok ? 0 : 1);
   }
   if (mode === "controls-alt") {
     const rs = probeAltControls(pkg);

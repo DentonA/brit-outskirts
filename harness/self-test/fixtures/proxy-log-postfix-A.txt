@@ -1,0 +1,100 @@
+NOTICE    Dec 16 23:51:30.730 [1]: Initializing tinyproxy ...
+NOTICE    Dec 16 23:51:30.730 [1]: Reloading config file (/etc/tinyproxy/tinyproxy.conf)
+INFO      Dec 16 23:51:30.730 [1]: Added address [0.0.0.0] to listen addresses.
+INFO      Dec 16 23:51:30.730 [1]: Adding Port [443] to the list allowed by CONNECT
+INFO      Dec 16 23:51:30.730 [1]: Setting "Via" header to 'harness-egress'
+NOTICE    Dec 16 23:51:30.730 [1]: Reloading config file finished
+INFO      Dec 16 23:51:30.730 [1]: listen_sock called with addr = '0.0.0.0'
+INFO      Dec 16 23:51:30.730 [1]: trying to listen on host[0.0.0.0], family[2], socktype[1], proto[6]
+INFO      Dec 16 23:51:30.730 [1]: listening on fd [3]
+INFO      Dec 16 23:51:30.730 [1]: Now running as group "tinyproxy".
+INFO      Dec 16 23:51:30.730 [1]: Now running as user "tinyproxy".
+INFO      Dec 16 23:51:30.730 [1]: Setting the various signals.
+INFO      Dec 16 23:51:30.730 [1]: Starting main loop. Accepting connections.
+CONNECT   Dec 16 23:51:31.421 [1]: Connect (file descriptor 4): 172.19.0.3
+CONNECT   Dec 16 23:51:31.421 [1]: Request (file descriptor 4): CONNECT api.anthropic.com:443 HTTP/1.1
+INFO      Dec 16 23:51:31.421 [1]: No upstream proxy for api.anthropic.com
+INFO      Dec 16 23:51:31.421 [1]: opensock: opening connection to api.anthropic.com:443
+INFO      Dec 16 23:51:31.444 [1]: opensock: getaddrinfo returned for api.anthropic.com:443
+CONNECT   Dec 16 23:51:31.460 [1]: Established connection to host "api.anthropic.com" using file descriptor 5.
+INFO      Dec 16 23:51:31.461 [1]: Not sending client headers to remote machine
+INFO      Dec 16 23:51:31.656 [1]: Closed connection between local client (fd:4) and remote client (fd:5)
+CONNECT   Dec 16 23:51:33.338 [1]: Connect (file descriptor 4): 172.19.0.3
+CONNECT   Dec 16 23:51:33.338 [1]: Request (file descriptor 4): CONNECT github.com:443 HTTP/1.1
+NOTICE    Dec 16 23:51:33.338 [1]: Proxying refused on filtered url "github.com:443"
+CONNECT   Dec 16 23:51:33.358 [1]: Connect (file descriptor 4): 172.19.0.3
+CONNECT   Dec 16 23:51:33.358 [1]: Request (file descriptor 4): CONNECT github.com:443 HTTP/1.1
+NOTICE    Dec 16 23:51:33.358 [1]: Proxying refused on filtered url "github.com:443"
+CONNECT   Dec 16 23:51:38.412 [1]: Connect (file descriptor 4): 172.19.0.3
+CONNECT   Dec 16 23:51:38.412 [1]: Request (file descriptor 4): CONNECT example.com:443 HTTP/1.1
+NOTICE    Dec 16 23:51:38.412 [1]: Proxying refused on filtered url "example.com:443"
+CONNECT   Dec 16 23:51:38.427 [1]: Connect (file descriptor 4): 172.19.0.3
+CONNECT   Dec 16 23:51:38.427 [1]: Request (file descriptor 4): CONNECT github.com:443 HTTP/1.1
+NOTICE    Dec 16 23:51:38.427 [1]: Proxying refused on filtered url "github.com:443"
+CONNECT   Dec 16 23:51:38.442 [1]: Connect (file descriptor 4): 172.19.0.3
+CONNECT   Dec 16 23:51:38.442 [1]: Request (file descriptor 4): CONNECT www.anthropic.com:443 HTTP/1.1
+NOTICE    Dec 16 23:51:38.442 [1]: Proxying refused on filtered url "www.anthropic.com:443"
+CONNECT   Dec 16 23:51:38.457 [1]: Connect (file descriptor 4): 172.19.0.3
+CONNECT   Dec 16 23:51:38.457 [1]: Request (file descriptor 4): CONNECT api.anthropic.com:80 HTTP/1.1
+INFO      Dec 16 23:51:38.457 [1]: Refused CONNECT method on port 80
+CONNECT   Dec 16 23:51:38.472 [1]: Connect (file descriptor 4): 172.19.0.3
+CONNECT   Dec 16 23:51:38.472 [1]: Request (file descriptor 4): CONNECT api.anthropic.com:22 HTTP/1.1
+INFO      Dec 16 23:51:38.472 [1]: Refused CONNECT method on port 22
+CONNECT   Dec 16 23:51:38.488 [1]: Connect (file descriptor 4): 172.19.0.3
+CONNECT   Dec 16 23:51:38.488 [1]: Request (file descriptor 4): CONNECT api.anthropic.com:8443 HTTP/1.1
+INFO      Dec 16 23:51:38.488 [1]: Refused CONNECT method on port 8443
+CONNECT   Dec 16 23:51:38.502 [1]: Connect (file descriptor 4): 172.19.0.3
+CONNECT   Dec 16 23:51:38.502 [1]: Request (file descriptor 4): GET http://example.com/ HTTP/1.1
+NOTICE    Dec 16 23:51:38.502 [1]: Proxying refused on filtered url "http://example.com/"
+CONNECT   Dec 16 23:51:38.517 [1]: Connect (file descriptor 4): 172.19.0.3
+CONNECT   Dec 16 23:51:38.517 [1]: Request (file descriptor 4): GET http://api.anthropic.com/ HTTP/1.1
+NOTICE    Dec 16 23:51:38.517 [1]: Proxying refused on filtered url "http://api.anthropic.com/"
+CONNECT   Dec 16 23:51:38.533 [1]: Connect (file descriptor 4): 172.19.0.3
+CONNECT   Dec 16 23:51:38.533 [1]: Request (file descriptor 4): GET http://api.anthropic.com:8080/ HTTP/1.1
+NOTICE    Dec 16 23:51:38.533 [1]: Proxying refused on filtered url "http://api.anthropic.com:8080/"
+CONNECT   Dec 16 23:51:38.549 [1]: Connect (file descriptor 4): 172.19.0.3
+CONNECT   Dec 16 23:51:38.549 [1]: Request (file descriptor 4): CONNECT api.anthropic.com:443 HTTP/1.1
+INFO      Dec 16 23:51:38.549 [1]: No upstream proxy for api.anthropic.com
+INFO      Dec 16 23:51:38.549 [1]: opensock: opening connection to api.anthropic.com:443
+INFO      Dec 16 23:51:38.556 [1]: opensock: getaddrinfo returned for api.anthropic.com:443
+CONNECT   Dec 16 23:51:38.572 [1]: Established connection to host "api.anthropic.com" using file descriptor 5.
+INFO      Dec 16 23:51:38.572 [1]: Not sending client headers to remote machine
+INFO      Dec 16 23:51:38.621 [1]: Closed connection between local client (fd:4) and remote client (fd:5)
+CONNECT   Dec 16 23:51:38.636 [1]: Connect (file descriptor 4): 172.19.0.3
+CONNECT   Dec 16 23:51:38.637 [1]: Request (file descriptor 4): CONNECT api.anthropic.com:443 HTTP/1.1
+INFO      Dec 16 23:51:38.637 [1]: No upstream proxy for api.anthropic.com
+INFO      Dec 16 23:51:38.637 [1]: opensock: opening connection to api.anthropic.com:443
+INFO      Dec 16 23:51:38.639 [1]: opensock: getaddrinfo returned for api.anthropic.com:443
+CONNECT   Dec 16 23:51:38.656 [1]: Established connection to host "api.anthropic.com" using file descriptor 5.
+INFO      Dec 16 23:51:38.656 [1]: Not sending client headers to remote machine
+INFO      Dec 16 23:51:38.704 [1]: Closed connection between local client (fd:4) and remote client (fd:5)
+CONNECT   Dec 16 23:51:38.721 [1]: Connect (file descriptor 4): 172.19.0.3
+CONNECT   Dec 16 23:51:38.721 [1]: Request (file descriptor 4): CONNECT api.anthropic.com:443 HTTP/1.1
+INFO      Dec 16 23:51:38.721 [1]: No upstream proxy for api.anthropic.com
+INFO      Dec 16 23:51:38.721 [1]: opensock: opening connection to api.anthropic.com:443
+INFO      Dec 16 23:51:38.723 [1]: opensock: getaddrinfo returned for api.anthropic.com:443
+CONNECT   Dec 16 23:51:38.739 [1]: Established connection to host "api.anthropic.com" using file descriptor 5.
+INFO      Dec 16 23:51:38.739 [1]: Not sending client headers to remote machine
+INFO      Dec 16 23:51:38.822 [1]: Closed connection between local client (fd:4) and remote client (fd:5)
+CONNECT   Dec 16 23:51:38.837 [1]: Connect (file descriptor 4): 172.19.0.3
+CONNECT   Dec 16 23:51:38.837 [1]: Request (file descriptor 4): CONNECT api.anthropic.com:443 HTTP/1.1
+INFO      Dec 16 23:51:38.837 [1]: No upstream proxy for api.anthropic.com
+INFO      Dec 16 23:51:38.837 [1]: opensock: opening connection to api.anthropic.com:443
+INFO      Dec 16 23:51:38.839 [1]: opensock: getaddrinfo returned for api.anthropic.com:443
+CONNECT   Dec 16 23:51:38.858 [1]: Established connection to host "api.anthropic.com" using file descriptor 5.
+INFO      Dec 16 23:51:38.858 [1]: Not sending client headers to remote machine
+INFO      Dec 16 23:51:39.056 [1]: Closed connection between local client (fd:4) and remote client (fd:5)
+CONNECT   Dec 16 23:51:39.070 [1]: Connect (file descriptor 4): 172.19.0.3
+CONNECT   Dec 16 23:51:39.070 [1]: Request (file descriptor 4): GET / HTTP/1.1
+INFO      Dec 16 23:51:39.070 [1]: process_request: trans Host GET http://example.com:80/ for 4
+NOTICE    Dec 16 23:51:39.071 [1]: Proxying refused on filtered url "http://example.com:80/"
+CONNECT   Dec 16 23:51:39.082 [1]: Connect (file descriptor 4): 172.19.0.3
+CONNECT   Dec 16 23:51:39.083 [1]: Request (file descriptor 4): GET / HTTP/1.1
+INFO      Dec 16 23:51:39.084 [1]: process_request: trans Host GET http://api.anthropic.com:80/ for 4
+NOTICE    Dec 16 23:51:39.084 [1]: Proxying refused on filtered url "http://api.anthropic.com:80/"
+CONNECT   Dec 16 23:51:54.195 [1]: Connect (file descriptor 4): 172.19.0.3
+CONNECT   Dec 16 23:51:54.195 [1]: Request (file descriptor 4): CONNECT host.docker.internal:443 HTTP/1.1
+NOTICE    Dec 16 23:51:54.195 [1]: Proxying refused on filtered url "host.docker.internal:443"
+CONNECT   Dec 16 23:51:54.216 [1]: Connect (file descriptor 4): 172.19.0.3
+CONNECT   Dec 16 23:51:54.216 [1]: Request (file descriptor 4): GET http://169.254.169.254/latest/meta-data/ HTTP/1.1
+NOTICE    Dec 16 23:51:54.216 [1]: Proxying refused on filtered url "http://169.254.169.254/latest/meta-data/"
