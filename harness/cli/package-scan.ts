@@ -1,7 +1,10 @@
-// node --import tsx harness/cli/package-scan.ts --holdout <holdout-repo> <package-dir>... [--controls <group-C-package>]
+// node --import tsx harness/cli/package-scan.ts --holdout <holdout-repo> [--c <package-dir>]... [--b <package-dir>]... [--controls <group-C-package>]
 //
 // ISO-02-ALT layer D, R6: composition scan of context packages against production source and the holdout
-// (harness/core/package-scan.ts). The group of each package comes from its context-manifest.json (sourceAccess).
+// (harness/core/package-scan.ts). The expected group of each package is given on the command line (--c / --b),
+// independently of the package; its manifest's sourceAccess must agree (B = true, C = false), else FAIL. The scan
+// verdict uses the expected group, never the manifest. Holdout references: tracked files and untracked files that
+// are not ignored; any listed file that cannot be read makes the references incomplete (FAIL).
 // Output: counts and package-relative paths only. The holdout path is an argument and is never printed, nor is
 // any holdout file name, holdout content or fragment text. --controls: three contaminated copies of a group C
 // package in the system temp folder (removed afterwards); each must be caught.
@@ -9,32 +12,43 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { contaminatedControls, digestsOf, holdoutRefs, packageVerdict, repoHashes, scanPackage, sourceRefs } from "../core/package-scan.ts";
+import { contaminatedControls, digestsOf, holdoutRefs, packageVerdict, refsComplete, repoHashes, scanPackage, sourceRefs } from "../core/package-scan.ts";
 
 const args = process.argv.slice(2);
 const opt = (n: string) => (args.includes(n) ? args[args.indexOf(n) + 1] : undefined);
 const holdout = opt("--holdout"), controlPkg = opt("--controls");
-const pkgs = args.filter((a, i) => !a.startsWith("--") && !["--holdout", "--controls"].includes(args[i - 1] ?? ""));
-if (!holdout || (!pkgs.length && !controlPkg)) { console.error("usage: package-scan.ts --holdout <holdout-repo> <package-dir>... [--controls <group-C-package>]"); process.exit(2); }
+const expected: { pkg: string; group: "B" | "C" }[] = args.flatMap((a, i) => (a === "--c" || a === "--b") && args[i + 1] ? [{ pkg: args[i + 1]!, group: a === "--b" ? "B" as const : "C" as const }] : []);
+const known = new Set(["--holdout", "--controls", "--c", "--b"]);
+const stray = args.filter((a, i) => !known.has(a) && !known.has(args[i - 1] ?? ""));
+if (!holdout || stray.length || (!expected.length && !controlPkg)) {
+  console.error("usage: package-scan.ts --holdout <holdout-repo> [--c <package-dir>]... [--b <package-dir>]... [--controls <group-C-package>] (each package needs its expected group)");
+  process.exit(2);
+}
 
-const ls = (cwd: string) => execFileSync("git", ["-C", cwd, "ls-files", "-z"], { encoding: "utf8", maxBuffer: 64 << 20 }).split("\0").filter(Boolean);
-const tracked = ls(".");
+const git = (cwd: string, extra: string[]) => execFileSync("git", ["-C", cwd, "ls-files", "-z", ...extra], { encoding: "utf8", maxBuffer: 64 << 20 }).split("\0").filter(Boolean);
+const tracked = git(".", []);
 const src = sourceRefs(".", tracked);
-const listed = ls(holdout);
-const hold = holdoutRefs(holdout, listed, repoHashes(".", tracked));
-const refs = { srcFiles: src.files, srcFragments: src.fragments.length, holdoutFiles: hold.files, holdoutExcludedShared: hold.excludedShared, holdoutExcludedEmpty: hold.excludedEmpty };
-if (!src.files || !src.fragments.length || !hold.files) { console.log(JSON.stringify({ refs, verdict: "FAIL", problem: "empty references" }, null, 2)); process.exit(1); }
+const holdTracked = git(holdout, []), holdUntracked = git(holdout, ["--others", "--exclude-standard"]);
+const listed = [...holdTracked, ...holdUntracked];
+const repo = repoHashes(".", tracked);
+const hold = holdoutRefs(holdout, listed, repo);
+const refs = { srcFiles: src.files, srcFragments: src.fragments.length, holdoutListedTracked: holdTracked.length, holdoutListedUntracked: holdUntracked.length,
+  holdoutFiles: hold.files, holdoutExcludedShared: hold.excludedShared, holdoutExcludedEmpty: hold.excludedEmpty, holdoutUnreadable: hold.unreadable, repoUnreadable: repo.unreadable };
+const refProblems = refsComplete(src, hold, repo.unreadable);
+if (refProblems.length) { console.log(JSON.stringify({ refs, verdict: "FAIL", problems: refProblems }, null, 2)); process.exit(1); }
 
 let ok = true;
-const results = pkgs.map((p) => {
+const results = expected.map(({ pkg: p, group }) => {
   const m = JSON.parse(readFileSync(join(p, "context-manifest.json"), "utf8")) as { feature?: unknown; sourceAccess?: unknown; packageDigest?: unknown };
-  if (typeof m.sourceAccess !== "boolean") { ok = false; return { package: p, problem: "manifest has no sourceAccess" }; }
   const scan = scanPackage(resolve(p), src, hold);
-  const v = packageVerdict(scan, m.sourceAccess);
-  ok &&= v.ok;
-  return { package: p, feature: m.feature, packageDigest: m.packageDigest, group: m.sourceAccess ? "B" : "C", files: scan.files,
-    srcHashHits: scan.srcHashHits.length, fragmentHitFiles: scan.fragmentHits.length, holdoutHashHits: scan.holdoutHashHits.length,
-    verdict: v.ok ? "PASS" : "FAIL", problems: v.problems };
+  const v = packageVerdict(scan, group === "B");
+  const problems = [...v.problems];
+  // The manifest is the package's own claim: it must agree with the expected group, it never decides it.
+  if (m.sourceAccess !== (group === "B")) problems.unshift(`manifest sourceAccess ${JSON.stringify(m.sourceAccess)} does not match the expected group ${group}`);
+  ok &&= problems.length === 0;
+  return { package: p, feature: m.feature, packageDigest: m.packageDigest, expectedGroup: group, manifestSourceAccess: m.sourceAccess, files: scan.files,
+    unexpected: scan.unexpected.length, srcHashHits: scan.srcHashHits.length, fragmentHitFiles: scan.fragmentHits.length, holdoutHashHits: scan.holdoutHashHits.length,
+    verdict: problems.length ? "FAIL" : "PASS", problems };
 });
 
 let controls: unknown = undefined;

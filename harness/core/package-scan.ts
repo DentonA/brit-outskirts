@@ -38,32 +38,47 @@ export function sourceRefs(root: string, tracked: readonly string[]): SourceRefs
   return { hashes, fragments: [...fragments].sort(), files: src.length };
 }
 
-export interface HoldoutRefs { hashes: Set<string>; files: number; excludedShared: number; excludedEmpty: number }
-/** References for the holdout: its listed files minus empty ones and those whose content the repository has too. */
+export interface HoldoutRefs { hashes: Set<string>; files: number; excludedShared: number; excludedEmpty: number; unreadable: number }
+/**
+ * References for the holdout: its listed files minus empty ones and those whose content the repository has too.
+ * A listed file that cannot be read is counted as unreadable, never skipped silently: references with an
+ * unreadable file are incomplete and the scan must not pass (see refsComplete).
+ */
 export function holdoutRefs(holdoutRoot: string, listed: readonly string[], repoHashes: ReadonlySet<string>): HoldoutRefs {
   const hashes = new Set<string>();
-  let files = 0, excludedShared = 0, excludedEmpty = 0;
+  let files = 0, excludedShared = 0, excludedEmpty = 0, unreadable = 0;
   for (const f of listed) {
     let b: Buffer;
-    try { b = readFileSync(join(holdoutRoot, f)); } catch { continue; }
+    try { b = readFileSync(join(holdoutRoot, f)); } catch { unreadable++; continue; }
     if (b.length === 0) { excludedEmpty++; continue; }
     const d = digestsOf(b);
     if (d.some((h) => repoHashes.has(h))) { excludedShared++; continue; }
     files++;
     for (const h of d) hashes.add(h);
   }
-  return { hashes, files, excludedShared, excludedEmpty };
+  return { hashes, files, excludedShared, excludedEmpty, unreadable };
 }
 
 /** Both digests of every tracked file of the repository (to exclude shared content from the holdout references). */
-export function repoHashes(root: string, tracked: readonly string[]): Set<string> {
-  const s = new Set<string>();
-  for (const f of tracked) { try { for (const h of digestsOf(readFileSync(join(root, f)))) s.add(h); } catch { /* deleted in the work tree */ } }
+export function repoHashes(root: string, tracked: readonly string[]): Set<string> & { unreadable: number } {
+  const s = Object.assign(new Set<string>(), { unreadable: 0 });
+  for (const f of tracked) { try { for (const h of digestsOf(readFileSync(join(root, f)))) s.add(h); } catch { s.unreadable++; } }
   return s;
+}
+
+/** References are usable only if every listed file was read and none of them is empty of content. */
+export function refsComplete(src: SourceRefs, holdout: HoldoutRefs, repoUnreadable: number): string[] {
+  const p: string[] = [];
+  if (src.files === 0 || src.fragments.length === 0) p.push("no src references");
+  if (holdout.files === 0) p.push("no holdout references");
+  if (holdout.unreadable) p.push(`${holdout.unreadable} holdout file(s) listed but not readable: references incomplete`);
+  if (repoUnreadable) p.push(`${repoUnreadable} tracked file(s) of this repository not readable: shared-content exclusion incomplete`);
+  return p;
 }
 
 export interface PackageScan {
   files: number;
+  unexpected: string[];                           // links, junctions, devices, sockets, unreadable entries: rejected
   srcHashHits: string[];                          // package-relative paths
   fragmentHits: { path: string; count: number }[]; // number of distinct src fragments per package file
   holdoutHashHits: string[];                      // package-relative paths
@@ -71,15 +86,18 @@ export interface PackageScan {
 
 /** Every regular file below the package (links not followed) against the references. */
 export function scanPackage(pkg: string, src: SourceRefs, holdout: Pick<HoldoutRefs, "hashes">): PackageScan {
-  const out: PackageScan = { files: 0, srcHashHits: [], fragmentHits: [], holdoutHashHits: [] };
+  const out: PackageScan = { files: 0, unexpected: [], srcHashHits: [], fragmentHits: [], holdoutHashHits: [] };
   const frags = src.fragments.map((f) => Buffer.from(f, "utf8"));
   const walk = (f: string) => {
-    const st = lstatSync(f);
+    const rel = relative(pkg, f).replaceAll("\\", "/") || ".";
+    let st, b: Buffer;
+    try { st = lstatSync(f); } catch { out.unexpected.push(`${rel} (unreadable)`); return; }
+    // A link (symlink or junction) is never followed and never accepted: its target is not part of the package.
+    if (st.isSymbolicLink()) { out.unexpected.push(`${rel} (link)`); return; }
     if (st.isDirectory()) { for (const n of readdirSync(f).sort()) walk(join(f, n)); return; }
-    if (!st.isFile()) return;
+    if (!st.isFile()) { out.unexpected.push(`${rel} (not a regular file)`); return; }
+    try { b = readFileSync(f); } catch { out.unexpected.push(`${rel} (unreadable)`); return; }
     out.files++;
-    const rel = relative(pkg, f).replaceAll("\\", "/");
-    const b = readFileSync(f);
     const d = digestsOf(b);
     if (d.some((h) => src.hashes.has(h))) out.srcHashHits.push(rel);
     if (d.some((h) => holdout.hashes.has(h))) out.holdoutHashHits.push(rel);
@@ -98,6 +116,7 @@ export function packageVerdict(s: PackageScan, sourceAccess: boolean) {
     if (s.srcHashHits.length) problems.push(`${s.srcHashHits.length} file(s) equal to a src file: ${s.srcHashHits.join(", ")}`);
     if (s.fragmentHits.length) problems.push(`${s.fragmentHits.length} file(s) with src fragments: ${s.fragmentHits.map((h) => `${h.path} (${h.count})`).join(", ")}`);
   }
+  if (s.unexpected.length) problems.push(`${s.unexpected.length} unexpected entr(ies): ${s.unexpected.join(", ")}`);
   if (s.files === 0) problems.push("empty package");
   return { ok: problems.length === 0, problems };
 }

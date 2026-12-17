@@ -3,11 +3,11 @@
 // this repository's own tracked files (the CLI's source references).
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test, { after } from "node:test";
-import { contaminatedControls, digestsOf, holdoutRefs, MIN_FRAGMENT, packageVerdict, repoHashes, scanPackage, sourceRefs } from "../core/package-scan.ts";
+import { contaminatedControls, digestsOf, holdoutRefs, MIN_FRAGMENT, packageVerdict, refsComplete, repoHashes, scanPackage, sourceRefs } from "../core/package-scan.ts";
 
 const root = mkdtempSync(join(tmpdir(), "pscan-"));
 after(() => rmSync(root, { recursive: true, force: true }));
@@ -57,7 +57,7 @@ test("PSCAN-00 · references: src digests and fragments (long, not quoted by spe
   assert.ok(UNIQUE.length >= MIN_FRAGMENT && SHORT.length < MIN_FRAGMENT);
   for (const h of digestsOf(Buffer.from(srcA))) assert.ok(src.hashes.has(h));
   assert.ok(digestsOf(Buffer.from(crlf(srcA))).some((h) => src.hashes.has(h)), "a CRLF copy of a src file matches by its LF digest");
-  assert.deepEqual({ files: holdRefs.files, shared: holdRefs.excludedShared, empty: holdRefs.excludedEmpty }, { files: 1, shared: 1, empty: 1 });
+  assert.deepEqual({ files: holdRefs.files, shared: holdRefs.excludedShared, empty: holdRefs.excludedEmpty, unreadable: holdRefs.unreadable }, { files: 1, shared: 1, empty: 1, unreadable: 1 });
   assert.equal(digestsOf(Buffer.from("a\r\nb\r\n")).length, 2); assert.equal(digestsOf(Buffer.from("a\nb\n")).length, 1);
   assert.ok(digestsOf(Buffer.from("a\r\nb\r\n")).includes(digestsOf(Buffer.from("a\nb\n"))[0]!), "LF-normalised digest of a CRLF copy equals the LF original");
 });
@@ -70,7 +70,7 @@ test("PSCAN-01 · clean packages pass: C without src and holdout; B with src but
   assert.deepEqual(b.srcHashHits, ["input/src/a.ts"]);
   assert.equal(packageVerdict(b, true).ok, true, "src is expected in group B");
   assert.equal(packageVerdict(b, false).ok, false, "the same package as group C fails");
-  assert.equal(packageVerdict({ files: 0, srcHashHits: [], fragmentHits: [], holdoutHashHits: [] }, false).ok, false, "an empty package proves nothing");
+  assert.equal(packageVerdict({ files: 0, unexpected: [], srcHashHits: [], fragmentHits: [], holdoutHashHits: [] }, false).ok, false, "an empty package proves nothing");
 });
 
 test("PSCAN-02 · every leak kind is caught, also as a CRLF copy and inside other files", () => {
@@ -126,24 +126,79 @@ test("PSCAN-03 · sensitivity: a blind scan (no references) misses every control
   assert.deepEqual(readdirSync(tmpRoot), [], "removed in finally");
 });
 
-test("PSCAN-05 · CLI: holdout path, holdout file names, content and fragments never appear in the output", () => {
-  // A synthetic holdout git repository (index only: ls-files needs no commit) with one holdout-only file.
+// ── Owner review of 4b: no silent exclusions, no links, expected group independent of the manifest ──────────
+test("PSCAN-06 · incomplete references never pass: an unreadable listed holdout file or repository file", () => {
+  assert.deepEqual(refsComplete(src, { ...holdRefs, unreadable: 0 }, 0), []);
+  assert.match(refsComplete(src, holdRefs, 0).join(";"), /1 holdout file\(s\) listed but not readable: references incomplete/);
+  const repoMissing = repoHashes(repo, [...tracked, "src/deleted.ts"]);
+  assert.equal(repoMissing.unreadable, 1);
+  assert.match(refsComplete(src, { ...holdRefs, unreadable: 0 }, repoMissing.unreadable).join(";"), /not readable: shared-content exclusion incomplete/);
+  assert.match(refsComplete({ hashes: new Set(), fragments: [], files: 0 }, { ...holdRefs, unreadable: 0 }, 0).join(";"), /no src references/);
+  assert.match(refsComplete(src, { ...holdRefs, files: 0, unreadable: 0 }, 0).join(";"), /no holdout references/);
+});
+
+test("PSCAN-07 · links and junctions in a package are rejected, even when they point at clean content", () => {
+  const target = pkgOf("link-target");
+  const j = pkgOf("with-junction");
+  symlinkSync(join(target, "input"), join(j, "input", "linked-dir"), "junction"); // no admin rights needed on Windows
+  const sj = scanPackage(j, src, holdRefs);
+  assert.deepEqual(sj.unexpected, ["input/linked-dir (link)"]);
+  assert.equal(sj.files, 4, "the link target is not walked");
+  assert.match(packageVerdict(sj, false).problems.join(";"), /1 unexpected entr\(ies\): input\/linked-dir \(link\)/);
+  assert.equal(packageVerdict(sj, true).ok, false, "rejected for group B too");
+  const f = pkgOf("with-file-link");
+  let fileLink = true;
+  try { symlinkSync(join(target, "CLAUDE.md"), join(f, "input", "linked.md")); } catch { fileLink = false; /* file symlinks may need rights on Windows */ }
+  if (fileLink) assert.deepEqual(scanPackage(f, src, holdRefs).unexpected, ["input/linked.md (link)"]);
+});
+
+test("PSCAN-08 · CLI: expected group from the command line; manifest mismatch, unreadable references, links → FAIL; no path leaks", () => {
+  // A synthetic holdout git repository (index only: ls-files needs no commit): a tracked and an untracked holdout file.
   const h = join(root, "cli-holdout-secret-location");
   put(h, "corpus/WEIGHT/secret-defect-name.patch", "HOLDOUT-ONLY synthetic content for the CLI test\n");
   execFileSync("git", ["init", "-q", h]); execFileSync("git", ["-C", h, "add", "."]);
-  const pkg = join(root, "cli-pkg");
-  put(pkg, "context-manifest.json", JSON.stringify({ schema: 1, feature: "SYN", role: "verifier", sourceAccess: false, files: [], packageDigest: "SYN" }));
-  put(pkg, "input/specs/SYN/spec.md", "# synthetic spec\n");
-  const leaky = join(root, "cli-pkg-leaky");
-  cpSync(pkg, leaky, { recursive: true });
-  put(leaky, "input/extra/x.patch", readFileSync(join(h, "corpus/WEIGHT/secret-defect-name.patch")));
+  put(h, "results/secret-untracked-output.json", "{\"HOLDOUT-ONLY\": \"untracked result\"}\n");
+  const manifest = (sourceAccess: unknown) => JSON.stringify({ schema: 1, feature: "SYN", role: "verifier", sourceAccess, files: [], packageDigest: "SYN" });
+  const mk = (name: string, sourceAccess: unknown, extra: Record<string, string | Buffer> = {}) => {
+    const p = join(root, name); put(p, "context-manifest.json", manifest(sourceAccess)); put(p, "input/specs/SYN/spec.md", "# synthetic spec\n");
+    for (const [k, v] of Object.entries(extra)) put(p, k, v);
+    return p;
+  };
+  const c = mk("cli-c", false), b = mk("cli-b", true), cClaimsB = mk("cli-c-claims-b", true), bClaimsC = mk("cli-b-claims-c", false), cNoClaim = mk("cli-c-noclaim", undefined);
+  const leaky = mk("cli-leaky", false, { "input/extra/x.patch": readFileSync(join(h, "corpus/WEIGHT/secret-defect-name.patch")) });
+  const leakyUntracked = mk("cli-leaky-untracked", false, { "input/extra/y.json": readFileSync(join(h, "results/secret-untracked-output.json")) });
+  const linked = mk("cli-linked", false); symlinkSync(join(c, "input"), join(linked, "input", "lnk"), "junction");
+  // Claims group B and carries a real src file of this repository, but is expected as C: scanned as C.
+  const firstSrc = execFileSync("git", ["ls-files", "src"], { encoding: "utf8" }).split("\n").filter(Boolean).sort()[0]!;
+  const cWithSrc = mk("cli-c-claims-b-with-src", true, { "input/extra/s.ts": readFileSync(firstSrc) });
   const loader = new URL("../../node_modules/tsx/dist/loader.mjs", import.meta.url).href;
-  const r = spawnSync(process.execPath, ["--import", loader, "harness/cli/package-scan.ts", "--holdout", h, pkg, leaky, "--controls", pkg], { encoding: "utf8" });
+  const cli = (...a: string[]) => spawnSync(process.execPath, ["--import", loader, "harness/cli/package-scan.ts", "--holdout", h, ...a], { encoding: "utf8" });
+  const r = cli("--c", c, "--b", b, "--c", cClaimsB, "--b", bClaimsC, "--c", cNoClaim, "--c", leaky, "--c", leakyUntracked, "--c", linked, "--c", cWithSrc, "--controls", c);
   const out = r.stdout + r.stderr;
   assert.equal(r.status, 1, out.slice(0, 400));
   const j = JSON.parse(r.stdout);
-  assert.equal(j.packages[0].verdict, "PASS"); assert.equal(j.packages[1].verdict, "FAIL"); assert.equal(j.packages[1].holdoutHashHits, 1);
-  assert.deepEqual(j.controls.map((c: { verdict: string }) => c.verdict), ["CAUGHT", "CAUGHT", "CAUGHT"]);
-  for (const s of ["cli-holdout-secret-location", "secret-defect-name", "HOLDOUT-ONLY", "corpus/WEIGHT"]) assert.ok(!out.includes(s), s);
-  assert.ok(!existsSync(join(pkg, "input", "extra")), "the control package itself is untouched");
+  assert.equal(j.refs.holdoutListedUntracked, 1); assert.equal(j.refs.holdoutFiles, 2); assert.equal(j.refs.holdoutUnreadable, 0);
+  assert.deepEqual(j.packages.map((p: { verdict: string }) => p.verdict), ["PASS", "PASS", "FAIL", "FAIL", "FAIL", "FAIL", "FAIL", "FAIL", "FAIL"]);
+  assert.ok(j.packages[8].srcHashHits >= 1);
+  assert.match(j.packages[8].problems.join(";"), /equal to a src file/, "the scan verdict follows the expected group, not the manifest");
+  assert.match(j.packages[2].problems[0], /manifest sourceAccess true does not match the expected group C/);
+  assert.match(j.packages[3].problems[0], /manifest sourceAccess false does not match the expected group B/);
+  assert.match(j.packages[4].problems[0], /manifest sourceAccess undefined does not match/);
+  assert.equal(j.packages[5].holdoutHashHits, 1); assert.equal(j.packages[6].holdoutHashHits, 1, "an untracked holdout file is a reference too");
+  assert.equal(j.packages[7].unexpected, 1);
+  assert.deepEqual(j.controls.map((x: { verdict: string }) => x.verdict), ["CAUGHT", "CAUGHT", "CAUGHT"]);
+  for (const s of ["cli-holdout-secret-location", "secret-defect-name", "secret-untracked-output", "HOLDOUT-ONLY", "corpus/WEIGHT", "results/"]) assert.ok(!out.includes(s), s);
+  assert.ok(!existsSync(join(c, "input", "extra")), "the control package itself is untouched");
+  // The group must be given: a bare package path is refused.
+  assert.equal(cli(c).status, 2);
+  assert.equal(cli("--c", c, b).status, 2, "a package without its group beside valid ones is refused too");
+  // A tracked holdout file that cannot be read: references incomplete, nothing passes.
+  rmSync(join(h, "corpus/WEIGHT/secret-defect-name.patch"));
+  const inc = cli("--c", c);
+  assert.equal(inc.status, 1);
+  const ji = JSON.parse(inc.stdout);
+  assert.equal(ji.verdict, "FAIL"); assert.equal(ji.refs.holdoutUnreadable, 1);
+  assert.match(ji.problems.join(";"), /references incomplete/);
+  assert.equal(ji.packages, undefined, "no package verdict on incomplete references");
+  assert.ok(!(inc.stdout + inc.stderr).includes("secret-defect-name"));
 });
