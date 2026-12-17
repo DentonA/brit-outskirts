@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after } from "node:test";
 import { containerState, END_COMPLETE, runSampler, validPs, type DockerReply } from "../cli/proc-sampler.ts";
+import { startObservation } from "../cli/isolated.ts";
 import { parseSamples } from "../core/observe.ts";
 import { REDACTED, REDACTED_NAME, redactTree } from "../core/redact.ts";
 
@@ -140,4 +141,23 @@ test("SMP-06 · H5: redactTree redacts file and folder names too; no returned pa
   const names = readdirSync(d, { recursive: true }).map(String);
   assert.ok(names.every((x) => !x.includes(SECRET)), names.join(", "));
   assert.deepEqual(redactTree(d, SECRET), [], "idempotent");
+});
+
+test("SMP-07 · live sampler process: the secret reaches it while the parent's event loop is blocked", () => {
+  // Found by the live observe-check after the H5 fix: agent() and observe-check start the sampler, then block the
+  // event loop in spawnSync("docker", ["run", ...]). A secret written to the sampler's stdin is only flushed when the
+  // loop runs again, so the sampler waited for it the whole run: no sample, no END line. Real process, no stub;
+  // docker absent or present, a container that never exists ends the sampler on its own within a few seconds.
+  const pkg = join(root, "smp07");
+  mkdirSync(pkg);
+  const secret = "SYNTHETIC-SMP07-SECRET-" + "0123456789abcdef";
+  const o = startObservation(pkg, `harness-smp07-none-${process.pid}`, 30, secret, 2);
+  try {
+    const deadline = Date.now() + 25_000;
+    const blocked = new Int32Array(new SharedArrayBuffer(4));
+    while (!/^END /m.test(readFileSync(o.samplesFile, "utf8")) && Date.now() < deadline) Atomics.wait(blocked, 0, 0, 250);
+    const text = readFileSync(o.samplesFile, "utf8");
+    assert.match(text, /^END \S+ (container never appeared|docker error)\n$/, `the sampler ran and ended on its own: ${JSON.stringify(text)}`);
+    assert.ok(!o.child.spawnargs.some((a) => a.includes(secret)), "the secret is never on the command line");
+  } finally { o.child.kill(); }
 });

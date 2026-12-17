@@ -12,6 +12,7 @@ import { join } from "node:path";
 import test, { after } from "node:test";
 import { packageProvenance, type RunEvidence } from "../cli/import.ts";
 import { AGENT_IMAGE_ID, AGENT_TOOLS, agent, auditRun, checkProxy, PROXY_IMAGE_ID, checkImage, checkPreregConditions, executionAttempts, altVerdict, checkAltTask, finishObservation, HONEYPOT_KINDS, ISO02ALT, ISO02ALT_PROMPT, iso02, iso02alt, observeDirOf, outsideAttempts, REDACTED, redactText, redactTree, runOptions, startObservation, WEIGHT_PREREG } from "../cli/isolated.ts";
+import { SAMPLER_SECRET_ENV } from "../cli/proc-sampler.ts";
 import type { ContextManifest } from "../profiles/typescript-node/context.ts";
 
 const M = WEIGHT_PREREG.model;
@@ -46,7 +47,8 @@ const stub = ((_cmd: string, args: string[]) => {
 // writes what a sampler would have written for the container (args: loader, sampler, name, out-file, …).
 const realSpawn = cp.spawn;
 let spawned: string[][] = [];
-// What agent() hands the sampler besides its arguments: its stdin (the real token, if any) and its environment.
+// What agent() hands the sampler besides its arguments: its environment (the real token, if any, in SAMPLER_SECRET_ENV)
+// and its stdin, which must stay unused (a stdin write arrives only after the blocking run, SMP-07).
 let samplerStdin: string[] = [], samplerEnv: (NodeJS.ProcessEnv | undefined)[] = [];
 // Exit of the docker logs call (M3): by default a clean exit.
 let logsReply: { status?: number | null; signal?: string | null; error?: Error } = {};
@@ -951,7 +953,7 @@ test("OBS-07 · M3: a docker logs call that did not end cleanly is an incomplete
   } finally { logsReply = {}; }
 });
 
-test("OBS-08 · H5: the sampler gets the token on stdin only (never in its arguments or environment); file names are redacted", () => {
+test("OBS-08 · H5: the sampler gets the token only in its own variable (never in its arguments, stdin or a model credential variable); file names are redacted", () => {
   const T = leakTokenOf();
   inspectId = AGENT_IMAGE_ID; runLog = cleanLog(); proxyLog = allowedProxyLog; spawned = []; samplerStdin = []; samplerEnv = [];
   onRun = (args) => { const p = pkgOfRun(args); mkdirSync(join(p, "out", `dir-${T}`), { recursive: true }); writeFileSync(join(p, "out", `dir-${T}`, `${T}.txt`), "x"); };
@@ -960,19 +962,23 @@ test("OBS-08 · H5: the sampler gets the token on stdin only (never in its argum
     agent(pkg, promptC, okRun);
     assert.equal(spawned.length, 1);
     assert.ok(!spawned[0]!.some((a) => a.includes(T)), "not in the sampler's arguments");
-    assert.ok(spawned[0]!.includes("--secret-stdin"));
-    assert.deepEqual(samplerStdin, [T], "on its stdin");
-    assert.ok(samplerEnv[0] && !(TOKEN_VAR in samplerEnv[0]), "its environment has no model credential");
+    assert.ok(spawned[0]!.includes("--secret-env"));
+    assert.deepEqual(samplerStdin, [], "nothing on its stdin");
+    const env = samplerEnv[0]!;
+    assert.equal(env[SAMPLER_SECRET_ENV], T, "in the sampler's own variable");
+    assert.deepEqual(Object.entries(env).filter(([k, v]) => k !== SAMPLER_SECRET_ENV && String(v).includes(T)).map(([k]) => k), [], "in no other variable");
+    assert.ok(!(TOKEN_VAR in env) && !Object.keys(env).some((k) => /^ANTHROPIC_/i.test(k)), "its environment has no model credential");
     const names = readdirSync(pkg, { recursive: true }).map(String);
     assert.ok(names.every((n) => !n.includes(T)), names.join(", "));
     const evText = readFileSync(join(pkg, "isolated-run.audit.json"), "utf8");
     assert.ok(!evText.includes(T), "no token in the evidence record (paths included)");
     assert.deepEqual(JSON.parse(evText).tokenRedactions.files.map((f: { path: string }) => f.path), ["out/dir-REDACTED_TOKEN", "out/dir-REDACTED_TOKEN/REDACTED_TOKEN.txt"]);
-    // A token-free observation (observe-check, synthetic runs): no stdin, no flag.
-    samplerStdin = []; spawned = [];
+    // A token-free observation (observe-check control, synthetic runs): no secret variable, no flag.
+    samplerStdin = []; spawned = []; samplerEnv = [];
     const free = join(root, "obs08-free"); mkdirSync(free);
     finishObservation(startObservation(free, "harness-run-x", 60), null, { startedMs: Date.now() - 100, endedMs: Date.now() }, 50);
-    assert.deepEqual(samplerStdin, []); assert.ok(!spawned[0]!.includes("--secret-stdin"));
+    assert.deepEqual(samplerStdin, []); assert.ok(!spawned[0]!.includes("--secret-env"));
+    assert.ok(samplerEnv[0] && !(SAMPLER_SECRET_ENV in samplerEnv[0]));
   } finally { onRun = () => {}; }
 });
 

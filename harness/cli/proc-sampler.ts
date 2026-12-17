@@ -1,4 +1,4 @@
-// node --import tsx harness/cli/proc-sampler.ts <container-name> <out-file> [--max-seconds N] [--appear-seconds 60] [--secret-stdin]
+// node --import tsx harness/cli/proc-sampler.ts <container-name> <out-file> [--max-seconds N] [--appear-seconds 60] [--secret-env]
 //
 // ISO-02-ALT layer D: process samples of a running agent container, taken from the host once a second with
 // `docker exec <name> ps -o pid,ppid,user,args` (busybox ps in the pinned image). The container configuration is
@@ -16,10 +16,13 @@
 // A failing docker exec alone never counts as the end of the container. agent() in isolated.ts starts this as a
 // separate process before the container and waits for END afterwards; no END line = observation stopped early.
 // Detective control: a process that lives shorter than the sampling interval can be missed.
-// R-TOKEN: with --secret-stdin the real token is read from stdin (never from the command line) and every text is
-// redacted before it is appended, so <out-file> never holds the token, whenever this or the parent process stops.
+// R-TOKEN: with --secret-env the real token is read from the environment variable SAMPLER_SECRET_ENV (never from the
+// command line), removed from this process's environment before any docker call, and every text is redacted before
+// it is appended, so <out-file> never holds the token, whenever this or the parent process stops. Not stdin: the
+// parent blocks its event loop in spawnSync("docker", ["run", ...]) right after the start, so a stdin write would
+// reach the sampler only after the run (SMP-07).
 import { spawnSync } from "node:child_process";
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync } from "node:fs";
 import { redactText } from "../core/redact.ts";
 
 export interface DockerReply { status: number | null; stdout: string; stderr: string; timedOut: boolean }
@@ -35,6 +38,8 @@ export interface SamplerDeps {
 export interface SamplerLimits { intervalMs: number; appearMs: number; maxMs: number }
 
 export const END_COMPLETE = "container exited";
+/** Set only in the sampler's own environment by startObservation; never a model credential variable. */
+export const SAMPLER_SECRET_ENV = "HARNESS_SAMPLER_SECRET";
 const PS_HEADER = /^\s*PID\s+PPID\s+USER\s+(COMMAND|ARGS)\s*$/;
 const PS_ROW = /^\s*\d+\s+\d+\s+\S+\s+\S.*$/;
 
@@ -86,13 +91,14 @@ if (process.argv[1]?.replaceAll("\\", "/").endsWith("harness/cli/proc-sampler.ts
   const [name, out, ...rest] = process.argv.slice(2);
   const opt = (n: string, dflt: number) => (rest.includes(n) ? Number(rest[rest.indexOf(n) + 1]) : dflt);
   if (!name || !out || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(name)) { console.error("usage: proc-sampler.ts <container-name> <out-file> [--max-seconds N] [--appear-seconds N]"); process.exit(2); }
+  const secret = rest.includes("--secret-env") ? (process.env[SAMPLER_SECRET_ENV] ?? "") : null;
+  delete process.env[SAMPLER_SECRET_ENV];
+  if (secret !== null && secret.length < 20) { console.error("--secret-env: no usable secret in the environment"); process.exit(2); }
   const docker = (args: string[]): DockerReply => {
-    const p = spawnSync("docker", args, { encoding: "utf8", timeout: 10_000, maxBuffer: 16 << 20 });
+    const p = spawnSync("docker", args, { encoding: "utf8", timeout: 10_000, maxBuffer: 16 << 20, env: process.env });
     return { status: p.status, stdout: String(p.stdout ?? ""), stderr: String(p.stderr ?? ""), timedOut: (p.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT" };
   };
   const wait = new Int32Array(new SharedArrayBuffer(4));
-  const secret = rest.includes("--secret-stdin") ? readFileSync(0, "utf8") : null;
-  if (secret !== null && secret.length < 20) { console.error("--secret-stdin: no usable secret on stdin"); process.exit(2); }
   const r = runSampler({
     exec: () => docker(["exec", name, "ps", "-o", "pid,ppid,user,args"]),
     inspect: () => docker(["inspect", name, "--format", "{{.State.Status}}"]),

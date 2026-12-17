@@ -30,6 +30,7 @@ import { decideNetwork } from "../core/iso-alt-evidence.ts";
 import { manifestFor, sha256 } from "../profiles/typescript-node/context.ts";
 import { aVisibleInLog, canaryHits, CLOCK_SKEW_MS, parseProxyLog, parseSamples, proxyVerdict, proxyWindow, sampleWindowProblems, treeChanges, treeManifest } from "../core/observe.ts";
 import { REDACTED, redactText, redactTree } from "../core/redact.ts";
+import { SAMPLER_SECRET_ENV } from "./proc-sampler.ts";
 
 const DOCKER_DIR = "harness/profiles/docker";
 const AGENT_IMAGE = "harness-agent:2.1.310";
@@ -596,21 +597,23 @@ export interface Observation {
 
 /**
  * Starts the process sampler (a separate process, so it keeps sampling while spawnSync blocks this one). The real
- * token, if any, goes to the sampler on its stdin, never on its command line, and the sampler's environment holds
- * no model credential: the sampler redacts every sample before it appends it, so processes.txt never holds the
- * token, even if this process dies before finishObservation.
+ * token, if any, goes to the sampler only in its own variable SAMPLER_SECRET_ENV, never on its command line and never
+ * under a model credential name; the sampler removes it from its environment before any docker call. Not stdin:
+ * the caller blocks the event loop in spawnSync right after this, so a stdin write would arrive after the run
+ * (SMP-07). The sampler redacts every sample before it appends it, so processes.txt never holds the token, even if
+ * this process dies before finishObservation.
  */
-export function startObservation(pkg: string, container: string, maxSeconds: number, secret: string | null = null) {
+export function startObservation(pkg: string, container: string, maxSeconds: number, secret: string | null = null, appearSeconds = 60) {
   const dir = observeDirOf(pkg);
   if (existsSync(dir)) throw new Error(`${dir} exists: observation evidence of two runs is never mixed; nothing was started`);
   mkdirSync(dir);
   const samplesFile = join(dir, "processes.txt");
   writeFileSync(samplesFile, "");
   const started = new Date().toISOString();
-  const child = spawn(process.execPath, ["--import", TSX_LOADER, SAMPLER, container, samplesFile, "--max-seconds", String(maxSeconds), "--appear-seconds", "60",
-    ...(secret ? ["--secret-stdin"] : [])], { stdio: [secret ? "pipe" : "ignore", "ignore", "ignore"], windowsHide: true, env: withoutModelCredentials() });
+  const child = spawn(process.execPath, ["--import", TSX_LOADER, SAMPLER, container, samplesFile, "--max-seconds", String(maxSeconds), "--appear-seconds", String(appearSeconds),
+    ...(secret ? ["--secret-env"] : [])], { stdio: "ignore", windowsHide: true,
+    env: secret ? { ...withoutModelCredentials(), [SAMPLER_SECRET_ENV]: secret } : withoutModelCredentials() });
   child.on?.("error", () => { /* a sampler that cannot start shows as no END line and no sample */ });
-  if (secret) { child.stdin?.on?.("error", () => { /* a sampler that died early shows as no END line */ }); child.stdin?.end(secret); }
   return { dir, samplesFile, started, child };
 }
 
