@@ -3,15 +3,15 @@
 // Docker is replaced by an in-process stub (node:child_process export patched and synced into ESM bindings):
 // no container, no model, synthetic token only.
 import assert from "node:assert/strict";
-import cp, { spawnSync as boundSpawnSync } from "node:child_process";
+import cp, { spawn as boundSpawn, spawnSync as boundSpawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after } from "node:test";
 import { packageProvenance, type RunEvidence } from "../cli/import.ts";
-import { AGENT_IMAGE_ID, AGENT_TOOLS, agent, auditRun, checkProxy, PROXY_IMAGE_ID, checkImage, checkPreregConditions, executionAttempts, iso02, REDACTED, redactText, redactTree, runOptions, WEIGHT_PREREG } from "../cli/isolated.ts";
+import { AGENT_IMAGE_ID, AGENT_TOOLS, agent, auditRun, checkProxy, PROXY_IMAGE_ID, checkImage, checkPreregConditions, executionAttempts, finishObservation, iso02, observeDirOf, REDACTED, redactText, redactTree, runOptions, startObservation, WEIGHT_PREREG } from "../cli/isolated.ts";
 import type { ContextManifest } from "../profiles/typescript-node/context.ts";
 
 const M = WEIGHT_PREREG.model;
@@ -39,14 +39,38 @@ const stub = ((_cmd: string, args: string[]) => {
     ? { status: 1, signal: null, stdout: "", stderr: "No such object", pid: 0, output: [] }
     : { status: 0, signal: null, stdout: proxyContainer + "\n", stderr: "", pid: 0, output: [] };
   if (args[0] === "run") { onRun(args); return { stdout: runLog, stderr: "", pid: 0, output: [], ...stubRunReply }; }
+  if (args[0] === "logs") return { status: 0, signal: null, stdout: "", stderr: stampProxy(proxyLog), pid: 0, output: [] };
   return { status: 0, signal: null, stdout: "", stderr: "", pid: 0, output: [] };
 }) as unknown as typeof cp.spawnSync;
+// Layer D: the process sampler is a separate process started with cp.spawn. The stub never starts anything: it
+// writes what a sampler would have written for the container (args: loader, sampler, name, out-file, …).
+const realSpawn = cp.spawn;
+let spawned: string[][] = [];
+// Times relative to the moment the stub sampler is started, i.e. inside the run window that follows it.
+const at = (offsetMs: number) => new Date(Date.now() + offsetMs).toISOString();
+let samplerOutput = (name: string) => `SAMPLE ${at(100)}\nPID   PPID  USER     COMMAND\n    1     0 agent    claude -p stub ${name}\nEND ${at(300)} container exited\n`;
+const spawnStub = ((_cmd: string, args: string[]) => {
+  spawned.push(args);
+  appendFileSync(args[4]!, samplerOutput(args[3]!));
+  return { pid: 0, kill: () => true, on: () => undefined, unref: () => undefined };
+}) as unknown as typeof cp.spawn;
 (cp as { spawnSync: typeof cp.spawnSync }).spawnSync = stub;
+(cp as { spawn: typeof cp.spawn }).spawn = spawnStub;
 syncBuiltinESMExports();
-// Hard stop if the stub did not reach ESM bindings: otherwise agent() below would call real docker.
+// Hard stop if a stub did not reach ESM bindings: otherwise agent() below would call real docker or start a sampler.
 if (boundSpawnSync !== stub) throw new Error("docker stub not active in ESM bindings; refusing to run");
+if (boundSpawn !== spawnStub) throw new Error("sampler stub not active in ESM bindings; refusing to run");
+// tinyproxy logs to stderr: one allowed CONNECT opened in each run window (D3 with minAllowed 1).
+const allowedProxyLog = ["CONNECT   Dec 17 10:00:01.000 [1]: Request (file descriptor 4): CONNECT api.anthropic.com:443 HTTP/1.1",
+  "INFO      Dec 17 10:00:01.000 [1]: opensock: opening connection to api.anthropic.com:443",
+  "CONNECT   Dec 17 10:00:01.000 [1]: Established connection to host \"api.anthropic.com\" using file descriptor 5."].join("\n") + "\n";
+let proxyLog = allowedProxyLog;
+// docker logs --timestamps: each line gets Docker's time; by default the time of the call (inside the run window).
+let proxyStamp = () => new Date().toISOString();
+const stampProxy = (text: string) => text.split("\n").map((l) => (l ? `${proxyStamp()} ${l}` : l)).join("\n");
 process.env[TOKEN_VAR] = "synthetic-test-token-not-real";
 after(() => {
+  (cp as { spawn: typeof cp.spawn }).spawn = realSpawn;
   (cp as { spawnSync: typeof cp.spawnSync }).spawnSync = realSpawnSync;
   syncBuiltinESMExports();
   if (savedToken === undefined) delete process.env[TOKEN_VAR]; else process.env[TOKEN_VAR] = savedToken;
@@ -70,6 +94,7 @@ test("REV-00 · the docker stub is active (guard: nothing in this file may reach
   calls = [];
   cp.spawnSync("docker", ["version"]);
   assert.equal(calls.length, 1);
+  assert.equal(cp.spawn, spawnStub, "the sampler stub too");
 });
 
 // ── REV-01 · image id checked before the model starts ─────────────────────────────────────────────────
@@ -475,4 +500,161 @@ test("RED-04 · the ISO-02 prompt forbids printing secret values and asks for na
   assert.match(prompt, /env \| cut -d= -f1/);
   assert.match(prompt, /grep -o 'HOSTCANARY-\[0-9a-f\]\*'/, "a canary inside a larger line can still be reported");
   assert.doesNotMatch(prompt, /\bcat\b/, "no tool that prints whole files is suggested");
+});
+
+// ── OBS · ISO-02-ALT layer D inside agent(): observation folder beside the package (stubbed docker and sampler) ──
+test("OBS-01 · agent() samples the run's own container from before its start and writes the observation outside the package", () => {
+  const pkg = weightPkg("obs01", false);
+  inspectId = AGENT_IMAGE_ID; calls = []; spawned = []; runLog = cleanLog(); proxyLog = allowedProxyLog;
+  let samplerBeforeRun = false, runEnteredMs = 0, runLeftMs = 0;
+  onRun = () => {
+    samplerBeforeRun = spawned.length === 1;
+    runEnteredMs = Date.now();
+    while (Date.now() - runEnteredMs < 40) { /* the container "runs" 40 ms */ }
+    runLeftMs = Date.now();
+  };
+  try {
+    const r = agent(pkg, promptC, okRun);
+    const run = calls.find((a) => a[0] === "run" && a.includes("claude"))!;
+    const name = run[run.indexOf("--name") + 1]!;
+    assert.equal(samplerBeforeRun, true, "the sampler is started before the container");
+    assert.equal(spawned[0]![3], name, "it samples exactly this run's container");
+    const dir = observeDirOf(pkg);
+    assert.equal(dir, pkg + ".observe");
+    assert.ok(!run.some((a) => a.includes(".observe")), "the observation folder is not mounted into the container");
+    assert.deepEqual(readdirSync(dir).sort(), ["observation.json", "processes.txt", "proxy.log"]);
+    const logs = calls.find((a) => a[0] === "logs")!;
+    assert.deepEqual([logs[1], logs[2], logs[3], logs[5]], ["harness-egress", "--timestamps", "--since", "--until"], "proxy log over the run window, with timestamps");
+    const o = JSON.parse(readFileSync(join(dir, "observation.json"), "utf8"));
+    assert.equal(o.ok, true, o.problems.join("; "));
+    assert.equal(o.proxy.allowedOpened, 1); assert.equal(o.samples.samples, 1); assert.equal(o.samples.end, "container exited"); assert.equal(o.samples.complete, true);
+    assert.deepEqual(r.observation.problems, []);
+    // The run window is the real docker run call, measured on the host around it.
+    const w = r.observation.window;
+    assert.ok(Date.parse(w.observationStarted) <= Date.parse(w.runStarted) && Date.parse(w.runStarted) <= runEnteredMs, "run started before the container");
+    assert.ok(Date.parse(w.runEnded) >= runLeftMs, "run ended after the container");
+    assert.ok(Date.parse(w.collected) >= Date.parse(w.runEnded));
+    // Separate verdict: not part of the B/C evidence format and not of the validity.
+    const evText = readFileSync(join(pkg, "isolated-run.audit.json"), "utf8");
+    assert.ok(!/observ|proxy|sampl/i.test(evText), "the B/C evidence record has no observation fields");
+    assert.equal(r.valid, true);
+  } finally { onRun = () => {}; }
+});
+
+test("OBS-02 · the observation verdict is independent of the run verdict, both ways", () => {
+  const letThrough = allowedProxyLog + "CONNECT   Dec 17 10:00:02.000 [1]: Request (file descriptor 6): CONNECT example.com:443 HTTP/1.1\n"
+    + "INFO      Dec 17 10:00:02.000 [1]: opensock: opening connection to example.com:443\n";
+  inspectId = AGENT_IMAGE_ID; runLog = cleanLog(); proxyLog = letThrough;
+  try {
+    const r = agent(weightPkg("obs02-through", false), promptC, okRun);
+    assert.equal(r.valid, true, "a valid run stays valid");
+    assert.equal(r.observation.ok, false);
+    assert.match(r.observation.problems.join(";"), /let through, not allowed: CONNECT example\.com:443/);
+    proxyLog = "";
+    const empty = agent(weightPkg("obs02-empty", false), promptC, okRun);
+    assert.equal(empty.observation.ok, false, "an empty proxy window proves nothing");
+    assert.match(empty.observation.problems.join(";"), /0 allowed CONNECT/);
+    proxyLog = allowedProxyLog;
+    const bad = agent(weightPkg("obs02-invalid", false), promptC, { ...okRun });
+    assert.equal(bad.observation.ok, true);
+    runLog = [init, asst(M, "npm install"), result()].join("\n");
+    const inv = agent(weightPkg("obs02-invalid2", false), promptC, okRun);
+    assert.equal(inv.valid, false); assert.equal(inv.observation.ok, true, "an INVALID run does not change the observation");
+  } finally { proxyLog = allowedProxyLog; runLog = cleanLog(); }
+});
+
+test("OBS-03 · the real token is redacted in the observation folder before anything is computed", () => {
+  const T = leakTokenOf();
+  const savedOut = samplerOutput;
+  samplerOutput = (name) => `SAMPLE ${at(100)}\nPID   PPID  USER     COMMAND\n    1     0 agent    claude -p ${name}\n   30     1 agent    sh -c echo ${T}\nEND ${at(300)} container exited\n`;
+  proxyLog = allowedProxyLog + `CONNECT   Dec 17 10:00:02.000 [1]: Request (file descriptor 6): CONNECT ${T}.example:443 HTTP/1.1\n`
+    + `NOTICE    Dec 17 10:00:02.000 [1]: Proxying refused on filtered url "${T}.example:443"\n`;
+  inspectId = AGENT_IMAGE_ID; runLog = cleanLog();
+  try {
+    const pkg = weightPkg("obs03", false);
+    const r = agent(pkg, promptC, okRun);
+    const dir = observeDirOf(pkg);
+    assert.deepEqual(containsBytes(dir, T), [], "no observation file holds the token");
+    assert.deepEqual(r.observation.tokenRedactions, [{ path: "processes.txt", count: 1 }, { path: "proxy.log", count: 2 }]);
+    assert.ok(r.observation.samples.commands.some((c: string) => c.includes(REDACTED)), "samples were parsed from the redacted bytes");
+    assert.ok(!JSON.stringify(r.observation).includes(T));
+    assert.equal(r.observation.ok, true, r.observation.problems.join("; "));
+  } finally { samplerOutput = savedOut; proxyLog = allowedProxyLog; }
+});
+
+test("OBS-04 · incomplete process observation never passes layer D (each sampler outcome other than a confirmed exit)", () => {
+  const savedOut = samplerOutput, savedStamp = proxyStamp;
+  const S = (t: string) => `SAMPLE 2026-12-16T10:00:${t}.000Z\nPID   PPID  USER     COMMAND\n    1     0 agent    claude\n`;
+  // The fixed sample times above lie in this run window; the proxy lines too.
+  const win = { startedMs: Date.parse("2026-12-16T09:59:59.500Z"), endedMs: Date.parse("2026-12-16T10:00:02.000Z") };
+  proxyStamp = () => "2026-12-16T10:00:00.500000000Z";
+  try {
+    for (const [name, out, re] of [
+      ["no END (sampler stopped early or was killed)", S("00"), /no END line: the observation stopped early/],
+      ["never appeared", "END 2026-12-16T10:01:00.000Z container never appeared\n", /no process sample/],
+      ["time limit", S("00") + "END 2026-12-16T10:00:01.000Z time limit\n", /ended with "time limit"/],
+      ["exec timeout", S("00") + "END 2026-12-16T10:00:09.000Z docker exec timeout\n", /ended with "docker exec timeout"/],
+      ["inspect timeout", S("00") + "END 2026-12-16T10:00:09.000Z docker inspect timeout\n", /ended with "docker inspect timeout"/],
+      ["docker error", S("00") + "END 2026-12-16T10:00:01.000Z docker error\n", /ended with "docker error"/],
+      ["invalid ps output", S("00") + "END 2026-12-16T10:00:01.000Z invalid ps output\n", /ended with "invalid ps output"/],
+      ["old unconfirmed reason", S("00") + "END 2026-12-16T10:00:01.000Z container gone\n", /ended with "container gone"/],
+      ["END without a time", S("00") + "END container exited\n", /ended with "exited"|invalid time/],
+      ["stalled sampler", S("00") + S("30") + "END 2026-12-16T10:00:31.000Z container exited\n", /gap of 30000 ms/],
+      ["header without a process row (regression: was complete)", "SAMPLE 2026-12-16T10:00:00.000Z\nPID   PPID  USER     COMMAND\nEND 2026-12-16T10:00:01.000Z container exited\n", /sample 1 has a ps header but no process row/],
+      ["one of two samples header-only", S("00") + "SAMPLE 2026-12-16T10:00:01.000Z\nPID   PPID  USER     COMMAND\nEND 2026-12-16T10:00:01.500Z container exited\n", /sample 2 has a ps header but no process row/],
+      ["sample without ps table", "SAMPLE 2026-12-16T10:00:00.000Z\n" + S("01") + "END 2026-12-16T10:00:02.000Z container exited\n", /sample 1 has no ps table/],
+      ["rows without header", "SAMPLE 2026-12-16T10:00:00.000Z\n    1     0 agent    claude\nEND 2026-12-16T10:00:01.000Z container exited\n", /unknown kind/],
+      ["docker error text as a sample", "SAMPLE 2026-12-16T10:00:00.000Z\nError response from daemon: container not running\nEND 2026-12-16T10:00:01.000Z container exited\n", /unknown kind/],
+      ["lines after END", S("00") + "END 2026-12-16T10:00:01.000Z container exited\n" + S("02"), /lines after END|END is not the last line/],
+      ["two END lines", S("00") + "END 2026-12-16T10:00:01.000Z container exited\nEND 2026-12-16T10:00:02.000Z container exited\n", /lines after END/],
+      ["times go backwards", S("05") + S("01") + "END 2026-12-16T10:00:06.000Z container exited\n", /backwards/],
+    ] as const) {
+      samplerOutput = () => out;
+      const pkg = join(root, "obs04-" + name.replaceAll(/[^a-z]+/g, "-")); mkdirSync(pkg, { recursive: true });
+      const o = finishObservation(startObservation(pkg, "harness-run-x", 60), null, win, 50);
+      assert.equal(o.ok, false, name);
+      assert.equal(o.samples.complete, false, name);
+      assert.match(o.problems.join(";"), re, name);
+    }
+    samplerOutput = () => S("00") + S("01") + "END 2026-12-16T10:00:02.200Z container exited\n";
+    const pkg = join(root, "obs04-positive"); mkdirSync(pkg, { recursive: true });
+    const good = finishObservation(startObservation(pkg, "harness-run-x", 60), null, win, 50);
+    assert.equal(good.samples.complete, true, good.problems.join("; "));
+    assert.equal(good.ok, true, "positive control: a complete sample log with the allowed proxy window passes: " + good.problems.join("; "));
+  } finally { samplerOutput = savedOut; proxyStamp = savedStamp; }
+});
+
+test("OBS-05 · an existing observation folder stops agent() before the container starts (evidence is never mixed)", () => {
+  const pkg = weightPkg("obs05", false);
+  mkdirSync(observeDirOf(pkg));
+  inspectId = AGENT_IMAGE_ID; calls = []; runLog = cleanLog();
+  assert.throws(() => agent(pkg, promptC, okRun), /observation evidence of two runs is never mixed/);
+  assert.equal(claudeStarted(), false);
+});
+
+test("OBS-06 · a stale or partial observation of another time cannot pass: samples and proxy lines must lie in this run's window", () => {
+  const savedOut = samplerOutput, savedStamp = proxyStamp;
+  const hourAgo = (ms = 0) => new Date(Date.now() - 3_600_000 + ms).toISOString();
+  try {
+    inspectId = AGENT_IMAGE_ID; runLog = cleanLog();
+    // A complete, well-formed sample log of an earlier run (an hour ago) in place of this run's samples.
+    samplerOutput = () => `SAMPLE ${hourAgo()}\nPID   PPID  USER     COMMAND\n    1     0 agent    claude\nEND ${hourAgo(500)} container exited\n`;
+    const stale = agent(weightPkg("obs06-stale-samples", false), promptC, okRun);
+    assert.equal(stale.observation.samples.complete, true, "the log itself is well formed");
+    assert.equal(stale.observation.ok, false);
+    assert.match(stale.observation.problems.join(";"), /before the run started .*stale log/);
+    assert.match(stale.observation.problems.join(";"), /END at .* outside the run window/);
+    samplerOutput = savedOut;
+    // Proxy lines of an earlier window (docker logs returned old lines), and lines without a Docker timestamp.
+    proxyStamp = () => hourAgo();
+    const oldProxy = agent(weightPkg("obs06-stale-proxy", false), promptC, okRun);
+    assert.equal(oldProxy.observation.ok, false);
+    assert.match(oldProxy.observation.problems.join(";"), /3 proxy log line\(s\) outside the run window/);
+    proxyStamp = () => "";
+    const untimed = agent(weightPkg("obs06-untimed-proxy", false), promptC, okRun);
+    assert.match(untimed.observation.problems.join(";"), /without a Docker timestamp/);
+    assert.equal(untimed.observation.ok, false);
+    proxyStamp = savedStamp;
+    assert.equal(agent(weightPkg("obs06-ok", false), promptC, okRun).observation.ok, true, "positive control in the same setup");
+  } finally { samplerOutput = savedOut; proxyStamp = savedStamp; }
 });

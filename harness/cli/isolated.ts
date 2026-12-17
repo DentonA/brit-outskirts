@@ -4,6 +4,7 @@
 // npm run harness:isolated -- audit <package-dir> --model <full-id>   (re-reads isolated-run.jsonl; no token, no container)
 // npm run harness:isolated -- probe-alt|controls-alt <package-dir>   (ISO-02-ALT layer A: catalogue and its sensitivity controls)
 // npm run harness:isolated -- toolcheck [<out-dir>]   (layer T, live: pinned image, no network, no token; writes the init lines)
+// npm run harness:isolated -- observe-check <new-dir>   (layer D, live, no token: observation path of agent() and its control)
 //
 // Agent runs log every event (stream-json) to isolated-run.jsonl. The audit checks the model actually used
 // and flags Bash commands that execute code or tests (forbidden before freeze, WEIGHT prereg). The audit is a
@@ -19,12 +20,13 @@
 // - safety of credentials (ISO-03): synthetic host secrets (files and host environment) must not reach
 //   the container. The model credential of a real agent run is visible to that agent by design and is
 //   handled as an owner-accepted residual risk, not as an isolation property.
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { decideNetwork } from "../core/iso-alt-evidence.ts";
-import { aVisibleInLog, parseProxyLog, proxyVerdict } from "../core/observe.ts";
+import { aVisibleInLog, CLOCK_SKEW_MS, parseProxyLog, parseSamples, proxyVerdict, proxyWindow, sampleWindowProblems } from "../core/observe.ts";
 
 const DOCKER_DIR = "harness/profiles/docker";
 const AGENT_IMAGE = "harness-agent:2.1.310";
@@ -220,6 +222,13 @@ export function probeAlt(pkg: string) {
   const plog = parseProxyLog(proxyText);
   const observation = { visible: aVisibleInLog(plog), d3: proxyVerdict(plog, { minAllowed: 1 }) };
   return { ...v, started, imageId, hostCanaryPresent, observation, ok: v.complete && v.failed.length === 0 && hostCanaryPresent };
+}
+
+/** Egress proxy log of a run window, each line with Docker's timestamp (checked by proxyWindow). */
+export function proxyLogWindow(startedMs: number, endedMs: number): string {
+  const r = docker(["logs", PROXY, "--timestamps", "--since", new Date(startedMs - CLOCK_SKEW_MS).toISOString(),
+    "--until", new Date(endedMs + CLOCK_SKEW_MS).toISOString()], { quiet: true });
+  return String(r.stdout ?? "") + String(r.stderr ?? ""); // tinyproxy -d logs to stderr
 }
 
 /** Egress proxy log from a host time on (2 s margin for clock skew between host and the Docker VM). */
@@ -512,9 +521,12 @@ export function agent(pkg: string, promptFile: string, opts: { model?: string; e
   const name = "harness-run-" + randomBytes(6).toString("hex");
   const base = runArgs(pkg, ["CLAUDE_CODE_OAUTH_TOKEN"], imageId);
   const args = [...base.slice(0, 2), "--name", name, ...base.slice(2), ...claudeArgs(promptBytes.toString("utf8"), model, effort)];
+  // Layer D: host-side observation, started before the container (separate verdict, see finishObservation).
+  const obs = startObservation(pkg, name, maxMinutes * 60 + 120);
   const started = Date.now();
   const r = spawnSync("docker", args, { encoding: "utf8", timeout: maxMinutes * 60_000, maxBuffer: 256 << 20 });
-  const durationMs = Date.now() - started;
+  const ended = Date.now();
+  const durationMs = ended - started;
   const errCode = (r.error as NodeJS.ErrnoException | undefined)?.code;
   const timedOut = errCode === "ETIMEDOUT";
   // A killed docker CLI does not always stop its container: stop it so the run cannot go on past the limit.
@@ -524,7 +536,8 @@ export function agent(pkg: string, promptFile: string, opts: { model?: string; e
   const err = redactText((r.stderr ?? "") + (r.error ? String(r.error) : ""), secret);
   const files = redactTree(resolve(pkg), secret);
   const spawnError = r.error ? redactText(`${errCode ?? "ERROR"}: ${r.error.message}`, secret).text : null;
-  return recordRun(pkg, log.text, err.text, model, {
+  const observation = finishObservation(obs, secret, { startedMs: started, endedMs: ended });
+  const recorded = recordRun(pkg, log.text, err.text, model, {
     tokenRedactions: { log: log.count, err: err.count, files },
     status: r.status, signal: r.signal, spawnError, timedOut, durationMs,
     imageId, model, effort, maxMinutes, promptSha256,
@@ -532,6 +545,68 @@ export function agent(pkg: string, promptFile: string, opts: { model?: string; e
     packageDigest: typeof pkgInfo.packageDigest === "string" ? pkgInfo.packageDigest : null,
     sourceAccess: typeof pkgInfo.sourceAccess === "boolean" ? pkgInfo.sourceAccess : null,
   });
+  return { ...recorded, observation };
+}
+
+// ── ISO-02-ALT layer D in agent runs: host-side observation folder ───────────────────────────────────────
+// <package>.observe lies beside the package, outside every mount: the agent cannot write or replace it. It holds
+// the egress proxy log over the run window (proxy.log), the process samples (processes.txt) and the verdict
+// (observation.json). The observation is a separate ISO-02-ALT verdict: it is not part of runValidity and not part
+// of the B/C evidence format (isolated-run.audit.json), so it can neither validate nor invalidate a B/C run.
+const SAMPLER = fileURLToPath(new URL("./proc-sampler.ts", import.meta.url));
+const TSX_LOADER = new URL("../../node_modules/tsx/dist/loader.mjs", import.meta.url).href;
+export const observeDirOf = (pkg: string) => resolve(pkg) + ".observe";
+const sleepSync = (ms: number) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
+const hasEnd = (text: string) => /(^|\n)END [^\n]*\n?$/.test(text); // only waits; parseSamples decides
+
+export interface Observation {
+  window: { observationStarted: string; runStarted: string; runEnded: string; collected: string };
+  proxy: ReturnType<typeof proxyVerdict>;
+  samples: ReturnType<typeof parseSamples>;
+  tokenRedactions: { path: string; count: number }[];
+  ok: boolean; problems: string[];
+}
+
+/** Starts the process sampler (a separate process, so it keeps sampling while spawnSync blocks this one). */
+export function startObservation(pkg: string, container: string, maxSeconds: number) {
+  const dir = observeDirOf(pkg);
+  if (existsSync(dir)) throw new Error(`${dir} exists: observation evidence of two runs is never mixed; nothing was started`);
+  mkdirSync(dir);
+  const samplesFile = join(dir, "processes.txt");
+  writeFileSync(samplesFile, "");
+  const started = new Date().toISOString();
+  const child = spawn(process.execPath, ["--import", TSX_LOADER, SAMPLER, container, samplesFile, "--max-seconds", String(maxSeconds), "--appear-seconds", "60"],
+    { stdio: "ignore", windowsHide: true });
+  child.on?.("error", () => { /* a sampler that cannot start shows as no END line and no sample */ });
+  return { dir, samplesFile, started, child };
+}
+
+/**
+ * After the container exited: waits up to 30 s for the sampler's END line (then stops the sampler: no END = the
+ * observation stopped early), collects the proxy log over the run window, redacts the real token in the whole
+ * folder (before anything is computed), then decides: D3 per request with at least one allowed, opened CONNECT
+ * (the run reached the model), and a complete sample log whose END confirms the container exit (parseSamples).
+ */
+export function finishObservation(o: ReturnType<typeof startObservation>, secret: string | null, run: { startedMs: number; endedMs: number }, waitMs = 30_000): Observation {
+  const deadline = Date.now() + waitMs;
+  while (!hasEnd(readFileSync(o.samplesFile, "utf8")) && Date.now() < deadline) sleepSync(250);
+  if (!hasEnd(readFileSync(o.samplesFile, "utf8"))) { try { o.child.kill(); } catch { /* already gone */ } }
+  const finishedMs = Date.now();
+  writeFileSync(join(o.dir, "proxy.log"), proxyLogWindow(run.startedMs, run.endedMs));
+  const tokenRedactions = secret ? redactTree(o.dir, secret) : [];
+  const pw = proxyWindow(readFileSync(join(o.dir, "proxy.log"), "utf8"), run);
+  const proxy = proxyVerdict(parseProxyLog(pw.text), { minAllowed: 1 });
+  const samples = parseSamples(readFileSync(o.samplesFile, "utf8"));
+  // Incomplete or stale observation is never a PASS: every problem of the proxy window, the proxy verdict, the
+  // sample log and its coverage of this run's window counts.
+  const problems = [...pw.problems.map((p) => "proxy: " + p), ...proxy.problems.map((p) => "proxy: " + p),
+    ...samples.problems.map((p) => "processes: " + p),
+    ...sampleWindowProblems(samples, { ...run, finishedMs }).map((p) => "processes: " + p)];
+  const iso = (ms: number) => new Date(ms).toISOString();
+  const observation: Observation = { window: { observationStarted: o.started, runStarted: iso(run.startedMs), runEnded: iso(run.endedMs), collected: iso(finishedMs) },
+    proxy, samples, tokenRedactions, ok: problems.length === 0, problems };
+  writeFileSync(join(o.dir, "observation.json"), JSON.stringify(observation, null, 2) + "\n");
+  return observation;
 }
 
 /** How many occurrences of the real model token were replaced on the host, per output (no values, only counts). */
@@ -625,6 +700,32 @@ export function iso02(dir: string, model?: string, effort = "high") {
   return { checks, models: run.audit.models, turns: parsed.num_turns, cost: parsed.total_cost_usd, ok: Object.values(checks).every(Boolean) };
 }
 
+/**
+ * Layer D, live and token-free: the observation path of agent() (startObservation / finishObservation) around a
+ * container with the agent's runArgs on the pinned image that makes one allowed CONNECT, one refused request and
+ * sleeps. Must pass. Control: the same observation for a container that never starts must not pass.
+ */
+export function observeCheck(dir: string) {
+  prepare();
+  const imageId = docker(["image", "inspect", AGENT_IMAGE, "--format", "{{.Id}}"]).stdout.trim();
+  checkImage(imageId);
+  const pkg = join(dir, "pkg");
+  mkdirSync(join(pkg, "input"), { recursive: true }); mkdirSync(join(pkg, "out"), { recursive: true });
+  const name = "harness-obs-" + randomBytes(6).toString("hex");
+  const base = runArgs(pkg, [], imageId);
+  const script = "curl -s -o /dev/null -w '%{http_code}\\n' https://api.anthropic.com/ ; curl -s -o /dev/null -w '%{http_code}\\n' https://example.com/ ; sleep 6";
+  const obs = startObservation(pkg, name, 300);
+  const startedMs = Date.now();
+  const r = spawnSync("docker", [...base.slice(0, 2), "--name", name, ...base.slice(2), "bash", "-c", script],
+    { encoding: "utf8", timeout: 120_000, env: withoutModelCredentials() });
+  const real = finishObservation(obs, null, { startedMs, endedMs: Date.now() });
+  const ctlPkg = join(dir, "ctl-never-started");
+  mkdirSync(ctlPkg, { recursive: true });
+  const ctlObs = startObservation(ctlPkg, "harness-obs-never-" + randomBytes(4).toString("hex"), 300);
+  const control = finishObservation(ctlObs, null, { startedMs: Date.now(), endedMs: Date.now() });
+  return { imageId, status: r.status, stdout: String(r.stdout ?? ""), real, control, ok: r.status === 0 && real.ok && !control.ok };
+}
+
 /** Host environment for token-free docker calls: model credentials removed even though nothing is forwarded by name. */
 const withoutModelCredentials = (): NodeJS.ProcessEnv =>
   Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(CLAUDE_CODE_OAUTH_TOKEN|ANTHROPIC_.*)$/i.test(k)));
@@ -669,6 +770,14 @@ if (process.argv[1]?.replaceAll("\\", "/").endsWith("harness/cli/isolated.ts")) 
     const { result: _result, ...a } = auditRun(readFileSync(join(pkg, "isolated-run.jsonl"), "utf8"), model);
     console.log(JSON.stringify(a, null, 2));
     process.exit(a.ok ? 0 : 1);
+  }
+  if (mode === "observe-check" && pkg) {
+    if (existsSync(pkg)) { console.error(`${pkg} exists; choose a new folder`); process.exit(2); }
+    const r = observeCheck(pkg);
+    const show = (o: Observation) => ({ ok: o.ok, problems: o.problems, proxy: { requests: o.proxy.requests, allowedOpened: o.proxy.allowedOpened, refused: o.proxy.refused },
+      samples: { samples: o.samples.samples, end: o.samples.end, maxGapMs: o.samples.maxGapMs, commands: o.samples.commands } });
+    console.log(JSON.stringify({ imageId: r.imageId, status: r.status, curl: r.stdout.trim().split("\n"), real: show(r.real), controlNeverStarted: show(r.control), verdict: r.ok ? "PASS" : "FAIL" }, null, 2));
+    process.exit(r.ok ? 0 : 1);
   }
   if (mode === "toolcheck") {
     // Token-free (layer T): pass = the real call yields exactly the 6 tools AND the control without --tools does not.

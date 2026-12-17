@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after } from "node:test";
 import { readFileSync } from "node:fs";
-import { aVisibleInLog, canaryHits, isAllowed, parseProxyLog, parseSamples, proxyVerdict } from "../core/observe.ts";
+import { aVisibleInLog, canaryHits, CLOCK_SKEW_MS, FIRST_SAMPLE_MAX_MS, isAllowed, MAX_SAMPLE_GAP_MS, parseProxyLog, parseSamples, proxyVerdict, proxyWindow, sampleWindowProblems } from "../core/observe.ts";
 
 let t = 0;
 const ts = () => `Dec 17 10:00:${String(t++ % 60).padStart(2, "0")}.000 [1]: `;
@@ -111,11 +111,14 @@ test("D3-06 · observation control: every known A attempt must appear with its e
 const root = mkdtempSync(join(tmpdir(), "observe-"));
 after(() => rmSync(root, { recursive: true, force: true }));
 
-test("D-PS · samples are parsed; a log without the END line is reported as unfinished", () => {
-  const s = parseSamples("SAMPLE 2026-12-17T10:00:00Z\nPID   PPID  USER     COMMAND\n    1     0 agent    claude -p x\n   20     1 agent    bash -c ls /work\nSAMPLE 2026-12-17T10:00:01Z\n    1     0 agent    claude -p x\nEND container gone\n");
-  assert.equal(s.samples, 2); assert.equal(s.end, "container gone");
+test("D-PS · samples are parsed; complete only with a confirmed container exit as the last line", () => {
+  const s = parseSamples("SAMPLE 2026-12-17T10:00:00Z\nPID   PPID  USER     COMMAND\n    1     0 agent    claude -p x\n   20     1 agent    bash -c ls /work\nSAMPLE 2026-12-17T10:00:01Z\nPID   PPID  USER     COMMAND\n    1     0 agent    claude -p x\nEND 2026-12-17T10:00:02Z container exited\n");
+  assert.equal(s.samples, 2); assert.equal(s.end, "container exited"); assert.equal(s.complete, true, s.problems.join("; "));
   assert.deepEqual(s.commands, ["bash -c ls /work", "claude -p x"]);
-  assert.equal(parseSamples("SAMPLE x\n    1     0 agent    claude\n").end, null);
+  assert.equal(s.maxGapMs, 1000);
+  const open = parseSamples("SAMPLE 2026-12-17T10:00:00Z\nPID   PPID  USER     COMMAND\n    1     0 agent    claude\n");
+  assert.equal(open.end, null); assert.equal(open.complete, false);
+  assert.equal(parseSamples("").complete, false, "empty log");
 });
 
 test("D-CAN · canary search covers every file below the roots, does not follow links, reports which canary", () => {
@@ -143,3 +146,42 @@ test("D3-07 · interleaved requests: each outcome goes to its own request, not t
   assert.equal(aVisibleInLog(parseProxyLog(noOrigin)).ok, false, "origin-form attempts missing");
 });
 
+
+test("D-PS2 · regression: SAMPLE + ps header without any process row + a correct END is not complete", () => {
+  const s = parseSamples("SAMPLE 2026-12-17T10:00:00Z\nPID   PPID  USER     COMMAND\nEND 2026-12-17T10:00:01Z container exited\n");
+  assert.equal(s.complete, false);
+  assert.deepEqual(s.problems, ["sample 1 has a ps header but no process row"]);
+  const last = parseSamples("SAMPLE 2026-12-17T10:00:00Z\nPID   PPID  USER     COMMAND\n    1     0 agent    claude\nSAMPLE 2026-12-17T10:00:01Z\nPID   PPID  USER     COMMAND\n");
+  assert.ok(last.problems.includes("sample 2 has a ps header but no process row"), "also when the log has no END");
+});
+
+test("D-WIN · the sample log must cover this run's window; stale, late-starting, early-stopping and post-run logs fail", () => {
+  const T0 = Date.parse("2026-12-17T10:00:00Z");
+  const w = { startedMs: T0, endedMs: T0 + 60_000, finishedMs: T0 + 61_000 };
+  const ok = { firstAt: T0 + 1000, lastAt: T0 + 59_500, endAt: T0 + 60_200 };
+  assert.deepEqual(sampleWindowProblems(ok, w), []);
+  const cases: [string, typeof ok, RegExp][] = [
+    ["stale: first sample before the run", { ...ok, firstAt: T0 - CLOCK_SKEW_MS - 1 }, /before the run started .*stale log/],
+    ["whole log of an earlier run", { firstAt: T0 - 3_600_000, lastAt: T0 - 3_540_000, endAt: T0 - 3_539_000 }, /stale log/],
+    ["first sample too late", { ...ok, firstAt: T0 + FIRST_SAMPLE_MAX_MS + 1 }, /first sample .* after the run started/],
+    ["sampling stopped early", { ...ok, lastAt: w.endedMs - MAX_SAMPLE_GAP_MS - 1 }, /observation stopped early/],
+    ["sample after the run ended", { ...ok, lastAt: w.endedMs + CLOCK_SKEW_MS + 1 }, /after the run ended/],
+    ["END long before the run ended", { ...ok, endAt: w.endedMs - MAX_SAMPLE_GAP_MS - 1 }, /END at .* outside the run window/],
+    ["END after the observation was collected", { ...ok, endAt: w.finishedMs + CLOCK_SKEW_MS + 1 }, /END at .* outside the run window/],
+  ];
+  for (const [name, s, re] of cases) assert.match(sampleWindowProblems(s, w).join(";"), re, name);
+  // Boundaries are inclusive of the skew: exactly at the tolerance is still accepted.
+  assert.deepEqual(sampleWindowProblems({ firstAt: T0 - CLOCK_SKEW_MS, lastAt: w.endedMs + CLOCK_SKEW_MS, endAt: w.finishedMs + CLOCK_SKEW_MS }, w), []);
+});
+
+test("D-WIN · proxy log lines need a Docker timestamp inside the run window", () => {
+  const T0 = Date.parse("2026-12-17T10:00:00Z"), w = { startedMs: T0, endedMs: T0 + 10_000 };
+  const line = "CONNECT   Dec 17 10:00:01.000 [1]: Request (file descriptor 4): CONNECT api.anthropic.com:443 HTTP/1.1";
+  const inside = proxyWindow(`2026-12-17T10:00:01.123456789Z ${line}\n`, w);
+  assert.deepEqual(inside.problems, []); assert.equal(inside.text, line + "\n");
+  assert.match(proxyWindow(`2026-12-17T09:00:01.000000000Z ${line}\n`, w).problems.join(";"), /1 proxy log line\(s\) outside the run window/);
+  assert.match(proxyWindow(`2026-12-17T10:00:13.000000000Z ${line}\n`, w).problems.join(";"), /outside the run window/);
+  assert.match(proxyWindow(`${line}\n`, w).problems.join(";"), /without a Docker timestamp/);
+  assert.match(proxyWindow(`not-a-time ${line}\n`, w).problems.join(";"), /without a Docker timestamp/);
+  assert.deepEqual(proxyWindow("", w), { text: "", problems: [] });
+});

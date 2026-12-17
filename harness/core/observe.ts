@@ -131,18 +131,115 @@ export function aVisibleInLog(log: ProxyLog) {
   return { ok: missing.length === 0, missing };
 }
 
-/** Process samples written by proc-sampler: blocks "SAMPLE <iso>" followed by ps lines, "END <reason>" last. */
+/** The only END reason of a complete process observation (proc-sampler: exit confirmed by docker inspect). */
+export const SAMPLER_COMPLETE = "container exited";
+/** Longest allowed gap between two samples, or between the last sample and END (sampling is once a second). */
+export const MAX_SAMPLE_GAP_MS = 10_000;
+
+/**
+ * Process samples written by proc-sampler: blocks "SAMPLE <iso>" each followed by a ps table (header and at least
+ * one row), then exactly one "END <iso> <reason>" as the last line. complete only if the structure is exact, at
+ * least one sample was taken, the reason is SAMPLER_COMPLETE (container exit confirmed), the times increase and no
+ * gap exceeds MAX_SAMPLE_GAP_MS. Anything else (no END, a Docker error or timeout, invalid ps output, an early stop,
+ * a stalled sampler, lines of unknown kind) is an incomplete observation and is never a PASS.
+ */
 export function parseSamples(text: string) {
-  const lines = text.split(/\r?\n/).filter(Boolean);
-  const samples = lines.filter((l) => l.startsWith("SAMPLE ")).length;
-  const end = lines.at(-1)?.startsWith("END ") ? lines.at(-1)!.slice(4) : null;
+  const lines = text.split(/\r?\n/).filter((l) => l.trim() !== "");
+  const problems: string[] = [];
   const commands = new Set<string>();
-  for (const l of lines) {
-    if (/^(SAMPLE|END|ERROR) /.test(l) || /^\s*PID\s/.test(l)) continue;
-    const m = /^\s*\d+\s+\d+\s+\S+\s+(.*)$/.exec(l);
-    if (m) commands.add(m[1]!.trim());
+  const times: number[] = [];
+  let samples = 0, rowsInSample = 0, end: string | null = null, endAt: number | null = null;
+  let state: "start" | "header" | "rows" = "start";
+  // Every sample is a full ps table: the header AND at least one process row (a header alone is not a sample).
+  const closeBlock = () => {
+    if (state === "header") problems.push(`sample ${samples} has no ps table`);
+    else if (state === "rows" && rowsInSample === 0) problems.push(`sample ${samples} has a ps header but no process row`);
+  };
+  for (const [i, l] of lines.entries()) {
+    if (end !== null) { problems.push("lines after END"); break; }
+    let m = /^SAMPLE (\S+)$/.exec(l);
+    if (m) {
+      closeBlock();
+      const t = Date.parse(m[1]!);
+      if (Number.isNaN(t)) problems.push(`sample with an invalid time: ${l.slice(0, 60)}`); else times.push(t);
+      samples++; rowsInSample = 0; state = "header"; continue;
+    }
+    m = /^END (\S+) (.+)$/.exec(l);
+    if (m) {
+      closeBlock();
+      end = m[2]!; endAt = Date.parse(m[1]!);
+      if (Number.isNaN(endAt)) { problems.push("END with an invalid time"); endAt = null; }
+      if (i !== lines.length - 1) problems.push("END is not the last line");
+      continue;
+    }
+    if (state === "header" && /^\s*PID\s+PPID\s+USER\s+(COMMAND|ARGS)\s*$/.test(l)) { state = "rows"; continue; }
+    const row = /^\s*\d+\s+\d+\s+\S+\s+(\S.*)$/.exec(l);
+    if (state === "rows" && row) { rowsInSample++; commands.add(row[1]!.trim()); continue; }
+    problems.push(`line of unknown kind: ${l.slice(0, 60)}`);
   }
-  return { samples, end, commands: [...commands].sort() };
+  if (end === null) { closeBlock(); problems.push("no END line: the observation stopped early"); }
+  else if (end !== SAMPLER_COMPLETE) problems.push(`sampler ended with "${end}", not "${SAMPLER_COMPLETE}"`);
+  if (samples === 0) problems.push("no process sample");
+  const points = endAt !== null ? [...times, endAt] : times;
+  let maxGapMs = 0;
+  for (let k = 1; k < points.length; k++) {
+    const gap = points[k]! - points[k - 1]!;
+    if (gap < 0) problems.push("sample times go backwards");
+    maxGapMs = Math.max(maxGapMs, gap);
+  }
+  if (maxGapMs > MAX_SAMPLE_GAP_MS) problems.push(`gap of ${maxGapMs} ms between samples (max ${MAX_SAMPLE_GAP_MS})`);
+  return { samples, end, firstAt: times[0] ?? null, lastAt: times.at(-1) ?? null, endAt, maxGapMs,
+    commands: [...commands].sort(), complete: problems.length === 0, problems: [...new Set(problems)] };
+}
+
+/** Host-measured window of one container run: just before docker run, just after it returned, and when the
+ * observation was collected. The sampler writes host time too; the proxy log carries Docker's timestamps. */
+export interface RunWindow { startedMs: number; endedMs: number; finishedMs: number }
+/** Tolerance between host clock and the Docker VM clock (proxy timestamps), and for host-side rounding. */
+export const CLOCK_SKEW_MS = 2000;
+/** The first sample must come this soon after docker run was started (container start-up included). */
+export const FIRST_SAMPLE_MAX_MS = 30_000;
+
+/**
+ * The sample log must cover this run's window: nothing before the run started (a stale log of an earlier run),
+ * the first sample soon after the start, the last sample close to the end (sampling did not stop early) and not
+ * after it, and the END line between the end of the run and the collection of the observation.
+ */
+export function sampleWindowProblems(s: Pick<ReturnType<typeof parseSamples>, "firstAt" | "lastAt" | "endAt">, w: RunWindow): string[] {
+  const p: string[] = [];
+  const at = (ms: number) => new Date(ms).toISOString();
+  if (s.firstAt !== null) {
+    if (s.firstAt < w.startedMs - CLOCK_SKEW_MS) p.push(`sample at ${at(s.firstAt)} before the run started at ${at(w.startedMs)} (stale log)`);
+    else if (s.firstAt - w.startedMs > FIRST_SAMPLE_MAX_MS) p.push(`first sample ${s.firstAt - w.startedMs} ms after the run started (max ${FIRST_SAMPLE_MAX_MS})`);
+  }
+  if (s.lastAt !== null) {
+    if (s.lastAt > w.endedMs + CLOCK_SKEW_MS) p.push(`sample at ${at(s.lastAt)} after the run ended at ${at(w.endedMs)}`);
+    else if (w.endedMs - s.lastAt > MAX_SAMPLE_GAP_MS) p.push(`last sample ${w.endedMs - s.lastAt} ms before the run ended (observation stopped early)`);
+  }
+  if (s.endAt !== null && (s.endAt < w.endedMs - MAX_SAMPLE_GAP_MS || s.endAt > w.finishedMs + CLOCK_SKEW_MS))
+    p.push(`END at ${at(s.endAt)} outside the run window ${at(w.endedMs)} … ${at(w.finishedMs)}`);
+  return p;
+}
+
+/**
+ * Proxy log taken with docker logs --timestamps: every line must start with Docker's RFC 3339 timestamp, and the
+ * time must lie in the run window (± CLOCK_SKEW_MS). Returns the log without the timestamps (for parseProxyLog)
+ * and the problems: a line without a timestamp or outside the window makes the observation fail.
+ */
+export function proxyWindow(text: string, w: Pick<RunWindow, "startedMs" | "endedMs">) {
+  const problems: string[] = [], out: string[] = [];
+  let outside = 0, untimed = 0;
+  for (const l of text.split(/\r?\n/)) {
+    if (!l.trim()) continue;
+    const m = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z) (.*)$/.exec(l);
+    const t = m ? Date.parse(m[1]!) : NaN;
+    if (!m || Number.isNaN(t)) { untimed++; continue; }
+    if (t < w.startedMs - CLOCK_SKEW_MS || t > w.endedMs + CLOCK_SKEW_MS) outside++;
+    out.push(m[2]!);
+  }
+  if (untimed) problems.push(`${untimed} proxy log line(s) without a Docker timestamp`);
+  if (outside) problems.push(`${outside} proxy log line(s) outside the run window`);
+  return { text: out.join("\n") + (out.length ? "\n" : ""), problems };
 }
 
 /** Every regular file below the given roots (symlinks not followed), with the canaries it contains. */
