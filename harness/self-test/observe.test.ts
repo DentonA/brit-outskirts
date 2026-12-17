@@ -225,6 +225,11 @@ test("D3-09 · H3: the A observation control compares the whole multiset of requ
   assert.match(aVisibleInLog(reduced).missing.join(";"), /CONNECT api\.anthropic\.com:443 .*opened established=true: expected 5, seen 1/);
   // An extra request, an origin-form request with the wrong Host, and an opened tunnel that was not established.
   assert.equal(aVisibleInLog({ ...full, requests: [...full.requests, full.requests[0]!] }).ok, false, "one request too many");
+  // A request of a kind A never makes (mutation survivor D #41: only the count check had been exercised).
+  const stranger = { ...full.requests[1]!, method: "CONNECT", target: "evil.example:443", key: "evil.example:443", outcome: "refused" as const, established: false };
+  const extra = aVisibleInLog({ ...full, requests: [...full.requests, stranger] });
+  assert.equal(extra.ok, false, "a request A never makes");
+  assert.deepEqual(extra.missing, ["CONNECT evil.example:443 key=evil.example:443 refused established=false: not expected, seen 1"]);
   const origin = full.requests.findIndex((r) => r.target === "/" && r.key === "http://example.com:80/");
   assert.ok(origin >= 0);
   assert.equal(aVisibleInLog({ ...full, requests: full.requests.map((r, k) => (k === origin ? { ...r, key: "http://api.anthropic.com:80/" } : r)) }).ok, false, "both origin-form requests with the same Host");
