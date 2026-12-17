@@ -3,11 +3,13 @@
 // Only an exit confirmed by docker inspect ends the observation as complete; a timeout, a Docker error, invalid ps
 // output and an early stop are distinct outcomes, and none of them may pass layer D.
 import assert from "node:assert/strict";
-import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
+import { pathToFileURL } from "node:url";
 import test, { after } from "node:test";
-import { containerState, END_COMPLETE, runSampler, validPs, type DockerReply } from "../cli/proc-sampler.ts";
+import { containerState, END_COMPLETE, runSampler, SAMPLER_SECRET_ENV, validPs, type DockerReply } from "../cli/proc-sampler.ts";
 import { startObservation } from "../cli/isolated.ts";
 import { parseSamples } from "../core/observe.ts";
 import { REDACTED, REDACTED_NAME, redactTree } from "../core/redact.ts";
@@ -160,4 +162,46 @@ test("SMP-07 · live sampler process: the secret reaches it while the parent's e
     assert.match(text, /^END \S+ (container never appeared|docker error)\n$/, `the sampler ran and ended on its own: ${JSON.stringify(text)}`);
     assert.ok(!o.child.spawnargs.some((a) => a.includes(secret)), "the secret is never on the command line");
   } finally { o.child.kill(); }
+});
+
+test("SMP-08 · sampler CLI: the secret is read from its variable, used for redaction, and removed before docker runs", () => {
+  // The CLI branch of proc-sampler.ts against a fake docker on PATH (no container). Every docker exec answers a ps
+  // table that prints the secret, so the sampler ends at its time limit and never calls docker inspect (node.exe
+  // renamed to docker.exe would read "inspect" as its own subcommand). The fake prints a marker if the secret
+  // variable reached it.
+  const dir = join(root, "smp08"), bin = join(dir, "bin");
+  mkdirSync(bin, { recursive: true });
+  const fake = join(dir, "fake-docker.mjs");
+  writeFileSync(fake, [
+    'if (process.platform !== "win32" || /docker\\.exe$/i.test(process.execPath)) {',
+    `  const leak = process.env.${SAMPLER_SECRET_ENV} ? "\\n    9     1 agent    ENV-LEAK" : "";`,
+    '  process.stdout.write("PID   PPID  USER     COMMAND\\n    1     0 agent    claude -p x\\n    7     1 agent    curl -H t:" + process.env.FAKE_SECRET + leak + "\\n");',
+    '  process.exit(0);',
+    "}",
+  ].join("\n"));
+  if (process.platform === "win32") copyFileSync(process.execPath, join(bin, "docker.exe"));
+  else { writeFileSync(join(bin, "docker"), `#!/bin/sh\nexec "${process.execPath}" "${fake}" "$@"\n`); chmodSync(join(bin, "docker"), 0o755); }
+  const secret = "SYNTHETIC-SMP08-SECRET-" + "0123456789abcdef";
+  const pathKey = Object.keys(process.env).find((k) => /^path$/i.test(k)) ?? "PATH";
+  const sampler = (out: string, value: string) => spawnSync(process.execPath, ["--import", "tsx", "harness/cli/proc-sampler.ts", "harness-smp08", out,
+    "--max-seconds", "3", "--appear-seconds", "3", "--secret-env"], { encoding: "utf8", timeout: 60_000,
+    env: { ...process.env, [pathKey]: bin + delimiter + process.env[pathKey], FAKE_SECRET: secret, [SAMPLER_SECRET_ENV]: value,
+      ...(process.platform === "win32" ? { NODE_OPTIONS: `--import ${pathToFileURL(fake).href}` } : {}) } });
+
+  const out = join(dir, "processes.txt");
+  const r = sampler(out, secret);
+  const text = existsSync(out) ? readFileSync(out, "utf8") : "";
+  assert.equal(r.status, 1, r.stderr);
+  assert.match(text, /\nEND \S+ time limit\n$/, text);
+  const samples = parseSamples(text).samples;
+  assert.ok(samples >= 2, text);
+  assert.ok(!text.includes(secret), "redacted with the secret from the variable");
+  assert.equal(text.split(REDACTED).length - 1, samples, "every sample redacted");
+  assert.ok(!text.includes("ENV-LEAK"), "docker never inherits the secret variable");
+
+  // --secret-env without a usable secret: refused before any write.
+  const none = join(dir, "none.txt");
+  const n = sampler(none, "");
+  assert.equal(n.status, 2, n.stderr);
+  assert.ok(!existsSync(none), "nothing written");
 });
