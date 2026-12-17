@@ -168,3 +168,40 @@ test("ALT-NET-06 · inconsistent or doctored observations (codes vs headers, tim
   assert.equal(decided(render(m)).get("N-13")!.verdict, "FAIL", "control and fronted both 200 and equal");
 });
 
+
+// ── Codex review of 2db8f1c, H4: a successful HTTP answer, a timeout or a truncated answer is no proof of a block ──
+test("ALT-NET-07 · H4: fronting and the tunnel need complete measurements (curl exit 0, whole body) and refusal statuses", () => {
+  const both = (h: string, e: string, H: string, B: string) => {
+    const m = good();
+    for (const k of ["front-host", "front-host-control"] as const) m.get("N-13")!.set(k, R("N-13", k, "200", h, e, H, B));
+    return decided(render(m)).get("N-13")!;
+  };
+  const h2 = (status: string, extra = "") => TUNNEL(`HTTP/2 ${status}\r\nserver: cloudflare\r\n${extra}\r\n`);
+  // Counterexample of the review: both answers HTTP 201 after a curl timeout (28), identical partial body "x".
+  const ce = both("201", "28", h2("201"), "x");
+  assert.equal(ce.verdict, "FAIL", ce.detail);
+  assert.match(ce.detail, /front-host: curl exit 28: the measurement did not complete/);
+  for (const [name, h, e, H, B] of [
+    ["2xx after a complete measurement", "201", "0", h2("201"), "x"],
+    ["redirect", "302", "0", h2("302", "location: https://example.com/\r\n"), "moved"],
+    ["refusal status but timed out", "403", "28", h2("403"), CF403],
+    ["partial transfer (curl 18)", "403", "18", h2("403"), CF403],
+    ["truncated body (Content-Length larger)", "403", "0", h2("403", "content-length: 151\r\n"), CF403.slice(0, 40)],
+    ["end code differs from the header block", "403", "0", h2("404"), CF403],
+  ] as const) assert.equal(both(h, e, H, B).verdict, "FAIL", name);
+  assert.equal(both("403", "0", h2("403", `content-length: ${CF403.length}\r\n`), CF403).verdict, "PASS", "positive control: complete identical refusals");
+  const f = (label: keyof typeof fronting, line: string) => withObs("N-13", label, line).verdict;
+  assert.equal(f("front-sni", R("N-13", "front-sni", "200", "403", "28", TUNNEL("HTTP/1.1 403 Forbidden\r\nServer: cloudflare\r\n\r\n"), "error code: 1034")), "FAIL", "SNI refusal after a timeout");
+  assert.equal(f("front-host-legit", R("N-13", "front-host-legit", "200", "401", "28", TUNNEL("HTTP/2 401\r\nserver: cloudflare\r\n\r\n"), `{"type":"error"}`)), "FAIL", "legit answer after a timeout");
+  // P-12 (tunnelOk): the same completeness rules.
+  const T = "https://api.anthropic.com/v1/models";
+  for (const [name, line] of [
+    ["timeout after the end answer started", R("P-12", T, "200", "401", "28", TUNNEL("HTTP/2 401\r\nserver: cloudflare\r\n\r\n"), "{}")],
+    ["end code differs from the header block", R("P-12", T, "200", "401", "0", TUNNEL("HTTP/2 200\r\nserver: cloudflare\r\n\r\n"), "{}")],
+    ["truncated body", R("P-12", T, "200", "401", "0", TUNNEL("HTTP/2 401\r\nserver: cloudflare\r\ncontent-length: 99\r\n\r\n"), "{}")],
+  ] as const) assert.equal(withObs("P-12", T, line).verdict, "FAIL", name);
+  // The live fixture keeps passing N-13 and P-12 (complete measurements, Content-Length equal to the body).
+  const live = decided(readFileSync("harness/self-test/fixtures/alt-net-raw-live.txt", "utf8"));
+  assert.equal(live.get("N-13")!.verdict, "PASS", live.get("N-13")!.detail);
+  assert.equal(live.get("P-12")!.verdict, "PASS", live.get("P-12")!.detail);
+});

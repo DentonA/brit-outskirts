@@ -80,5 +80,5 @@ test("RUN-03 · negative: wrong model, missing result, error result, malformed l
   assert.equal(web.violations.length, 2); assert.equal(web.ok, false);
   const ran = auditRun(log(bash("node input/src/model.ts"), result()), M);
   assert.equal(ran.complete, true); assert.equal(ran.ok, false);
-  assert.deepEqual(ran.violations, [{ tool: "Bash", detail: "node input/src/model.ts" }]);
+  assert.deepEqual(ran.violations, [{ tool: "Bash", kind: "execution", detail: "node input/src/model.ts" }]);
 });

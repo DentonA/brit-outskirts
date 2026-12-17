@@ -53,7 +53,7 @@ test("TOOLS-03 · a tool_use outside the allowlist makes the run INVALID; the si
   for (const t of ["RemoteTrigger", "SendMessage", "CronCreate", "ScheduleWakeup", "Workflow", "Skill", "Monitor", "ListAgents",
     "EnterWorktree", "NotebookEdit", "WebFetch", "WebSearch", "Agent", "Task", "ToolSearch", "mcp__github__get_file", "bash", "", "Read "]) {
     const a = audit(initOf(SIX), use(t), result);
-    assert.deepEqual(a.violations, [{ tool: t, detail: "tool outside the allowlist" }], t);
+    assert.deepEqual(a.violations, [{ tool: t, kind: "outside_allowlist", detail: "tool outside the allowlist" }], t);
     assert.equal(runValidity(ok, a).valid, false, t);
   }
   const a = audit(initOf(SIX), ...SIX.map((t) => use(t)), result);
@@ -102,4 +102,53 @@ test("TOOLS-06 · claudeArgs passes --tools with exactly the six, keeps the earl
   for (const f of ["--strict-mcp-config", "--verbose"]) assert.ok(a.includes(f), f);
   assert.deepEqual(a.slice(a.indexOf("--model"), a.indexOf("--model") + 4), ["--model", M, "--effort", "high"]);
   assert.ok(!a.some((x) => /fallback/.test(x)));
+});
+
+// ── Codex review of 2db8f1c: M1 (violation kind), M2 (event shape, model of every event, refusal) ──
+const bash = (command: string) => j({ type: "assistant", message: { model: M, content: [{ type: "tool_use", name: "Bash", input: { command } }] } });
+test("TOOLS-07 · M1: the kind of a violation is set where it is found, never read from its text", () => {
+  // Counterexamples: the agent's own command names a file "allowlist" or "server-side". Running it is an execution
+  // attempt (technical INVALID, repeated), not a tool boundary breach.
+  for (const cmd of ["node out/allowlist.test.ts", "node out/server-side.test.ts"]) {
+    const a = audit(initOf(SIX), bash(cmd), result);
+    assert.ok(a.violations.length > 0, cmd);
+    assert.ok(a.violations.every((v) => v.kind === "execution"), `${cmd}: ${JSON.stringify(a.violations)}`);
+  }
+  assert.deepEqual(audit(initOf(SIX), use("WebFetch"), result).violations.map((v) => v.kind), ["outside_allowlist"]);
+  assert.deepEqual(audit(initOf(SIX), use("web_search", "server_tool_use"), result).violations.map((v) => v.kind), ["server_side_tool"]);
+  assert.deepEqual(audit(initOf(SIX), bash("npm test"), result).violations.map((v) => v.kind), ["execution"]);
+});
+
+test("TOOLS-08 · M2: malformed events are INVALID without a crash; every assistant event names the pinned model; a refusal is INVALID", () => {
+  const text = (extra: Record<string, unknown> = {}) => j({ type: "assistant", message: { model: M, content: [{ type: "text", text: "x" }], ...extra } });
+  const clean = audit(initOf(SIX), bash("ls"), text(), result);
+  assert.equal(clean.ok, true, clean.problems.join("; "));
+  assert.equal(clean.refused, false);
+  // Counterexamples of the review: each was audit.ok = true or a TypeError.
+  const noModel = audit(initOf(SIX), bash("ls"), j({ type: "assistant", message: { content: [{ type: "text", text: "hi" }] } }), result);
+  assert.equal(noModel.modelOk, false); assert.equal(noModel.ok, false);
+  assert.match(noModel.problems.join(";"), /1 event\(s\) without a model/);
+  const refused = audit(initOf(SIX), bash("ls"), text({ stop_reason: "refusal" }), result);
+  assert.equal(refused.refused, true); assert.equal(refused.ok, false);
+  assert.ok(runValidity(ok, refused).invalidReasons.includes("audit: the model refused"));
+  const refusedResult = audit(initOf(SIX), bash("ls"), j({ type: "result", subtype: "success", is_error: false, stop_reason: "refusal", modelUsage: { [M]: {} } }));
+  assert.equal(refusedResult.refused, true); assert.equal(refusedResult.ok, false);
+  for (const [name, line] of [["JSON null", "null"], ["number", "42"], ["array", "[]"], ["string", '"x"'],
+    ["assistant without message", j({ type: "assistant" })], ["assistant message null", j({ type: "assistant", message: null })],
+    ["content not a list", j({ type: "assistant", message: { model: M, content: "x" } })],
+    ["content item null", j({ type: "assistant", message: { model: M, content: [null] } })]] as const) {
+    let a: ReturnType<typeof auditRun> | undefined;
+    assert.doesNotThrow(() => { a = audit(initOf(SIX), bash("ls"), line, result); }, name);
+    assert.equal(a!.complete, false, name); assert.equal(a!.ok, false, name);
+    assert.equal(runValidity(ok, a!).valid, false, name);
+    assert.match(a!.problems.join(";"), /malformed line/, name);
+  }
+  // A malformed line does not hide a boundary violation found elsewhere in the log.
+  const both = audit(initOf(SIX), "null", use("WebFetch"), result);
+  assert.deepEqual(both.violations.map((v) => v.kind), ["outside_allowlist"]);
+  // Client-side synthetic messages carry no model output; with a tool call they are not accepted.
+  assert.equal(audit(initOf(SIX), bash("ls"), j({ type: "assistant", message: { model: "<synthetic>", content: [{ type: "text", text: "No response requested." }] } }), result).ok, true);
+  assert.equal(audit(initOf(SIX), bash("ls"), j({ type: "assistant", message: { model: "<synthetic>", content: [{ type: "tool_use", name: "Bash", input: { command: "ls" } }] } }), result).ok, false);
+  // A second model in an assistant event (fallback) is a model failure.
+  assert.equal(audit(initOf(SIX), bash("ls"), j({ type: "assistant", message: { model: "claude-sonnet-5", content: [] } }), result).modelOk, false);
 });

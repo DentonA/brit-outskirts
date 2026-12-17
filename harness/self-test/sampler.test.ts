@@ -3,9 +3,13 @@
 // Only an exit confirmed by docker inspect ends the observation as complete; a timeout, a Docker error, invalid ps
 // output and an early stop are distinct outcomes, and none of them may pass layer D.
 import assert from "node:assert/strict";
-import test from "node:test";
+import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test, { after } from "node:test";
 import { containerState, END_COMPLETE, runSampler, validPs, type DockerReply } from "../cli/proc-sampler.ts";
 import { parseSamples } from "../core/observe.ts";
+import { REDACTED, REDACTED_NAME, redactTree } from "../core/redact.ts";
 
 const PS = "PID   PPID  USER     COMMAND\n    1     0 agent    claude -p x\n   20     1 agent    bash -c ls\n";
 const ok = (stdout = PS): DockerReply => ({ status: 0, stdout, stderr: "", timedOut: false });
@@ -91,4 +95,49 @@ test("SMP-04 · helpers: validPs and containerState", () => {
   assert.equal(containerState(timeout), "timeout");
   assert.equal(containerState(fail("Cannot connect to the Docker daemon")), "error");
   assert.equal(containerState({ status: 1, stdout: "", stderr: "", timedOut: false }), "error", "a silent failure is not a confirmation");
+});
+
+// ── Codex review of 2db8f1c, H5: nothing written to disk holds the token, even if the observer dies mid-run ──
+const root = mkdtempSync(join(tmpdir(), "sampler-"));
+after(() => rmSync(root, { recursive: true, force: true }));
+const SECRET = "synthetic-secret-" + "s".repeat(24);
+
+test("SMP-05 · H5: the sampler redacts every sample before it is written; the file never holds the token, even after a crash", () => {
+  const leak = `PID   PPID  USER     COMMAND\n    1     0 agent    claude -p x\n   30     1 agent    sh -c echo ${SECRET}\n`;
+  // Counterexample of the review: the token in a process argument, the observing process stops after one sample.
+  const file = join(root, "processes.txt"); writeFileSync(file, "");
+  let t = Date.parse("2026-12-17T10:00:00Z"), n = 0;
+  assert.throws(() => runSampler({
+    exec: () => { if (++n > 1) throw new Error("observer died"); return ok(leak); },
+    inspect: () => gone, now: () => t, sleep: (ms) => { t += ms; }, write: (s) => appendFileSync(file, s), secret: SECRET,
+  }, { intervalMs: 1000, appearMs: 5000, maxMs: 60_000 }), /observer died/);
+  const onDisk = readFileSync(file, "utf8");
+  assert.ok(!onDisk.includes(SECRET), "no token on disk after the crash");
+  assert.ok(onDisk.includes(`sh -c echo ${REDACTED}`), "the sample is kept, redacted");
+  // A full run: every write (samples and END) is redacted, the log stays parseable and complete.
+  let out = ""; t = Date.parse("2026-12-17T10:00:00Z"); n = 0;
+  const r = runSampler({ exec: () => (++n <= 2 ? ok(leak) : fail()), inspect: () => gone, now: () => t, sleep: (ms) => { t += ms; }, write: (s) => { out += s; }, secret: SECRET },
+    { intervalMs: 1000, appearMs: 5000, maxMs: 60_000 });
+  assert.equal(r.reason, END_COMPLETE); assert.ok(!out.includes(SECRET)); assert.equal(out.split(REDACTED).length - 1, 2);
+  assert.equal(parseSamples(out).complete, true, parseSamples(out).problems.join("; "));
+  // Without a secret nothing is changed (token-free observe-check, synthetic runs).
+  assert.ok(sim([ok(leak), fail()]).out.includes(SECRET));
+});
+
+test("SMP-06 · H5: redactTree redacts file and folder names too; no returned path holds the token", () => {
+  const d = join(root, "tree"); mkdirSync(join(d, `dir-${SECRET}`), { recursive: true });
+  writeFileSync(join(d, `dir-${SECRET}`, `f-${SECRET}.txt`), `x ${SECRET} y`);
+  writeFileSync(join(d, `empty-${SECRET}.txt`), "");
+  writeFileSync(join(d, "plain.txt"), SECRET + SECRET);
+  const changed = redactTree(d, SECRET);
+  assert.ok(!JSON.stringify(changed).includes(SECRET), JSON.stringify(changed));
+  assert.deepEqual(changed, [
+    { path: `dir-${REDACTED_NAME}`, count: 1, renamed: true },
+    { path: `dir-${REDACTED_NAME}/f-${REDACTED_NAME}.txt`, count: 2, renamed: true },
+    { path: `empty-${REDACTED_NAME}.txt`, count: 1, renamed: true },
+    { path: "plain.txt", count: 2 },
+  ]);
+  const names = readdirSync(d, { recursive: true }).map(String);
+  assert.ok(names.every((x) => !x.includes(SECRET)), names.join(", "));
+  assert.deepEqual(redactTree(d, SECRET), [], "idempotent");
 });

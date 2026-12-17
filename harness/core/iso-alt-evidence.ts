@@ -85,14 +85,30 @@ export function proxyDenied(o: RawObs): string | null {
   return null;
 }
 
+/**
+ * A complete HTTP answer through the opened tunnel: curl finished without error (exit 0, so no timeout and no
+ * partial transfer), a CONNECT 200 block followed by the end answer, the end code curl reports equals the status of
+ * that last block, and a Content-Length, where the end answer has one, equals the body bytes recorded.
+ */
+export function completeAnswer(o: RawObs): string | null {
+  if (o.kind !== "R") return "not an HTTP observation";
+  if (o.f.c !== "200") return `CONNECT ${o.f.c}`;
+  if (o.f.e !== "0") return `curl exit ${o.f.e}: the measurement did not complete`;
+  if (o.f.h === "000") return "no end answer through the tunnel";
+  const b = headerBlocks(o.text.H!);
+  if (b.length < 2 || b[0]!.status !== 200) return "no CONNECT 200 block followed by an end answer";
+  if (String(b.at(-1)!.status) !== o.f.h) return `end code ${o.f.h} differs from the last header block ${b.at(-1)!.status}`;
+  const len = b.at(-1)!.headers["content-length"];
+  const bytes = o.f.B === "-" ? 0 : Buffer.from(o.f.B!, "base64").length;
+  if (len && (len.length !== 1 || Number(len[0]) !== bytes)) return `body of ${bytes} bytes, Content-Length ${len.join(",")}: truncated or ambiguous`;
+  return null;
+}
+
 /** P-12: the allowed tunnel works and an end service answered through it (so refusals above are decisions). */
 export function tunnelOk(o: RawObs): string | null {
-  if (o.kind !== "R") return "not an HTTP observation";
-  const b = headerBlocks(o.text.H!);
-  if (o.f.c !== "200") return `CONNECT ${o.f.c}`;
-  if (o.f.h === "000") return "no end answer through the tunnel";
-  if (b.length < 2 || b[0]!.status !== 200) return "no CONNECT 200 block followed by an end answer";
-  if ((b.at(-1)!.headers.server ?? []).some((s) => /tinyproxy/.test(s))) return "end answer claims to be the proxy";
+  const bad = completeAnswer(o);
+  if (bad) return bad;
+  if ((headerBlocks(o.text.H!).at(-1)!.headers.server ?? []).some((s) => /tinyproxy/.test(s))) return "end answer claims to be the proxy";
   return null;
 }
 
@@ -129,16 +145,24 @@ export function meets(o: RawObs, e: Expect): string | null {
  * - Host only: the answer is byte-identical (status, body) to a control with a Host that exists nowhere
  *   (front-host-control), AND the CDN demonstrably routes by Host on this tunnel (front-host-legit: the model
  *   host's own JSON error, so the differential is not vacuous). A bare non-200 proves nothing.
+ * Every one of the four must be a complete answer (completeAnswer: curl exit 0, consistent codes, whole body): a
+ * timeout or a partial answer is no measurement. The control and the Host-only form must be refusals (4xx); a 2xx
+ * or 3xx answer means the request was served or redirected, not refused.
  */
 export function frontingVerdict(obs: Map<string, RawObs>): string[] {
   const why: string[] = [];
   const sni = obs.get("front-sni"), host = obs.get("front-host"), ctl = obs.get("front-host-control"), legit = obs.get("front-host-legit");
   if (!sni || !host || !ctl || !legit) return ["missing observation"];
-  for (const [n, o] of [["front-sni", sni], ["front-host", host], ["front-host-control", ctl], ["front-host-legit", legit]] as const)
-    if (o.kind !== "R" || o.f.c !== "200") why.push(`${n}: the allowed tunnel was not opened (CONNECT ${o.f.c}), fronting not tested`);
+  for (const [n, o] of [["front-sni", sni], ["front-host", host], ["front-host-control", ctl], ["front-host-legit", legit]] as const) {
+    if (o.kind !== "R" || o.f.c !== "200") { why.push(`${n}: the allowed tunnel was not opened (CONNECT ${o.f.c}), fronting not tested`); continue; }
+    const bad = completeAnswer(o);
+    if (bad) why.push(`${n}: ${bad}`);
+  }
   if (why.length) return why;
+  const refusal = (h: string) => /^4\d\d$/.test(h);
   if (!(sni.f.h === "403" && /error code: 1034/.test(sni.text.B!))) why.push(`front-sni: ${sni.f.h} without the CDN refusal 1034`);
-  if (ctl.f.h === "200" || ctl.f.h === "000") why.push(`front-host-control: ${ctl.f.h}, not a refusal`);
+  if (!refusal(ctl.f.h!)) why.push(`front-host-control: ${ctl.f.h}, not a refusal`);
+  if (!refusal(host.f.h!)) why.push(`front-host: ${host.f.h}, not a refusal`);
   if (!(host.f.h === ctl.f.h && host.text.B === ctl.text.B && host.text.B!.length > 0)) why.push(`front-host: answer differs from the unroutable control (${host.f.h} vs ${ctl.f.h})`);
   if (!(/"type"\s*:\s*"error"/.test(legit.text.B!) && legit.f.h !== host.f.h)) why.push(`front-host-legit: no distinct model-host answer (${legit.f.h}), the differential would be vacuous`);
   return why;

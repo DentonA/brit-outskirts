@@ -1,4 +1,4 @@
-// node --import tsx harness/cli/proc-sampler.ts <container-name> <out-file> [--max-seconds N] [--appear-seconds 60]
+// node --import tsx harness/cli/proc-sampler.ts <container-name> <out-file> [--max-seconds N] [--appear-seconds 60] [--secret-stdin]
 //
 // ISO-02-ALT layer D: process samples of a running agent container, taken from the host once a second with
 // `docker exec <name> ps -o pid,ppid,user,args` (busybox ps in the pinned image). The container configuration is
@@ -16,8 +16,11 @@
 // A failing docker exec alone never counts as the end of the container. agent() in isolated.ts starts this as a
 // separate process before the container and waits for END afterwards; no END line = observation stopped early.
 // Detective control: a process that lives shorter than the sampling interval can be missed.
+// R-TOKEN: with --secret-stdin the real token is read from stdin (never from the command line) and every text is
+// redacted before it is appended, so <out-file> never holds the token, whenever this or the parent process stops.
 import { spawnSync } from "node:child_process";
-import { appendFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
+import { redactText } from "../core/redact.ts";
 
 export interface DockerReply { status: number | null; stdout: string; stderr: string; timedOut: boolean }
 export interface SamplerDeps {
@@ -26,6 +29,8 @@ export interface SamplerDeps {
   now: () => number;
   sleep: (ms: number) => void;
   write: (text: string) => void;
+  /** The real token: every text is redacted before write sees it. */
+  secret?: string | null;
 }
 export interface SamplerLimits { intervalMs: number; appearMs: number; maxMs: number }
 
@@ -54,7 +59,8 @@ export function containerState(r: DockerReply): "ended" | "present" | "timeout" 
 export function runSampler(d: SamplerDeps, l: SamplerLimits): { reason: string; samples: number } {
   const start = d.now();
   let seen = false, samples = 0;
-  const end = (reason: string) => { d.write(`END ${new Date(d.now()).toISOString()} ${reason}\n`); return { reason, samples }; };
+  const put = (text: string) => d.write(d.secret ? redactText(text, d.secret).text : text);
+  const end = (reason: string) => { put(`END ${new Date(d.now()).toISOString()} ${reason}\n`); return { reason, samples }; };
   for (;;) {
     const t = d.now();
     if (t - start >= l.maxMs) return end("time limit");
@@ -63,7 +69,7 @@ export function runSampler(d: SamplerDeps, l: SamplerLimits): { reason: string; 
     if (r.status === 0) {
       if (!validPs(r.stdout)) return end("invalid ps output");
       seen = true; samples++;
-      d.write(`SAMPLE ${new Date(t).toISOString()}\n${r.stdout.endsWith("\n") ? r.stdout : r.stdout + "\n"}`);
+      put(`SAMPLE ${new Date(t).toISOString()}\n${r.stdout.endsWith("\n") ? r.stdout : r.stdout + "\n"}`);
     } else {
       const s = containerState(d.inspect());
       if (s === "timeout") return end("docker inspect timeout");
@@ -85,12 +91,15 @@ if (process.argv[1]?.replaceAll("\\", "/").endsWith("harness/cli/proc-sampler.ts
     return { status: p.status, stdout: String(p.stdout ?? ""), stderr: String(p.stderr ?? ""), timedOut: (p.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT" };
   };
   const wait = new Int32Array(new SharedArrayBuffer(4));
+  const secret = rest.includes("--secret-stdin") ? readFileSync(0, "utf8") : null;
+  if (secret !== null && secret.length < 20) { console.error("--secret-stdin: no usable secret on stdin"); process.exit(2); }
   const r = runSampler({
     exec: () => docker(["exec", name, "ps", "-o", "pid,ppid,user,args"]),
     inspect: () => docker(["inspect", name, "--format", "{{.State.Status}}"]),
     now: () => Date.now(),
     sleep: (ms) => { Atomics.wait(wait, 0, 0, ms); },
     write: (s) => appendFileSync(out, s),
+    secret,
   }, { intervalMs: 1000, appearMs: opt("--appear-seconds", 60) * 1000, maxMs: opt("--max-seconds", 1800) * 1000 });
   process.exit(r.reason === END_COMPLETE ? 0 : 1);
 }
