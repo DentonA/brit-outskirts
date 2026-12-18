@@ -1,0 +1,9 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { clampToRange } from "#clamp";
+test("rule 1: lo > hi throws", () => assert.throws(() => clampToRange(1, 2, 1), RangeError));
+test("rule 2: NaN throws", () => assert.throws(() => clampToRange(NaN, 0, 1), RangeError));
+test("rule 3: below", () => assert.equal(clampToRange(-1, 0, 1), 0));
+test("rule 4: above", () => assert.equal(clampToRange(2, 0, 1), 1));
+test("rule 5: inside", () => assert.equal(clampToRange(0.5, 0, 1), 0.5));
+test("rule 6: infinite bounds", () => assert.equal(clampToRange(5, -Infinity, Infinity), 5));

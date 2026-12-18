@@ -8,10 +8,12 @@ const dungeon = readdirSync("src/dungeon")
   .filter((name) => name.endsWith(".ts") && name !== "renderer.ts")
   .map((name) => join("src/dungeon", name));
 const rules = ["items", "model", "mining", "expedition"].map((name) => join("src", name + ".ts"));
+// Public facades (src/api) may depend on rules and dungeon logic only; nothing in the domain imports them.
+const facades = readdirSync("src/api").filter((name) => name.endsWith(".ts")).map((name) => join("src/api", name));
 
-test("ARCH-01 · dungeon → dungeon only, game rules → rules or dungeon, no cycles", () => {
+test("ARCH-01 · dungeon → dungeon only, game rules → rules or dungeon, facades → rules or dungeon, no cycles", () => {
   const edges = new Map<string, string[]>();
-  for (const file of [...dungeon, ...rules]) {
+  for (const file of [...dungeon, ...rules, ...facades]) {
     const source = readFileSync(file, "utf8");
     const imports = ts.preProcessFile(source).importedFiles;
     const allowed = dungeon.includes(file) ? dungeon : [...rules, ...dungeon];

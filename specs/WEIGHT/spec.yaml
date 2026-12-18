@@ -1,0 +1,413 @@
+feature: WEIGHT
+title: Переносимый вес героя
+version: 2
+status: approved            # owner decisions of 2026-12-16 (Challenger report, Q-WEIGHT-3..6)
+provenance: retrospective   # written after the implementation existed; see model.md "Known risks"
+contract: weight
+
+data:
+  limitGrams: 20000           # inclusive: exactly 20000 g is allowed
+  gramStep: 10                # every item weight is a multiple of 10 g, so every reachable carried weight is too.
+                              # Boundaries are tested with reachable states (19990 / 20000 / 20010 g); the contract has
+                              # no numeric weight API, so ±1 g checks do not apply. Thimble and jade are reachable in
+                              # play (clue rewards), so the 10 g step is a real game step.
+  operations:
+    business: [transfer, equip, sell, buy, craft, takePick, extractOre, smith, reinforce, unlockVault, advanceDay]
+    setupOnly: [makeItem]     # builds test states; not a game action, outside every business invariant
+  itemGrams:
+    knife: 350
+    machete: 1200
+    tunic: 450
+    vest: 850
+    shirt: 300
+    boots: 900
+    pants: 500
+    scarf: 100
+    brooch: 50
+    mug: 250
+    leather: 400
+    thread: 50
+    pouch: 300
+    thimble: 10
+    jade: 80
+    swift: 650
+    pick: 3000
+    copper: 1200
+    iron: 1500
+    key: 50
+    clasp: 100
+    blade: 1400
+    lantern: 1000
+  reinforcedPouchExtraGrams: 100      # a reinforced pouch weighs pouch + clasp
+  newGameEquipped: [knife, tunic, pants, boots]
+  newGamePack: []
+  newGameChest: [brooch, leather, leather, thread, mug]
+  craftingKit: { price: 6, contents: [leather, leather, thread] }   # three items, bought together (850 g)
+  pick: { merchantPrice: 4, mineLoanOncePerGame: true, mineLoanIsEquipped: true }
+  mining: { normalYield: 1, preciseYield: 2, veinStockCostPerStrike: 1, atomic: true }   # whole yield or nothing; no fallback from precise to normal
+  recipes:                    # materials are taken from the pack only (not pockets, not the chest); the product is put into the pack
+    craft: { consumes: { leather: 2, thread: 1 }, produces: pouch }
+    forgeClasp: { consumes: { copper: 2 }, produces: clasp }
+    forgeBlade: { consumes: { iron: 2, copper: 1 }, produces: blade }
+    reinforce: { consumes: { clasp: 1 }, requires: "an unreinforced pouch in the pack or worn" }
+  vaultKey: "a key in the pack or in a pocket of a carried pouch"
+  structuralInvariants:       # hold in every reachable state; setup-built test states must satisfy them too
+    S1: "No pouch is ever inside a pocket, so pockets are never nested and never form a cycle."
+    S2: "Every pocket-<id> owner refers to an existing pouch; pockets belong only to pouches."
+    S3: "Every owner is one of the locations of T-WEIGHT-1 (pocket-<id> per S2)."
+  legacyOverweight:           # old saves made before WEIGHT can be over the limit; tests build them with setup, marked as legacy
+    exampleGrams: 21000
+
+rules:
+  - id: WEIGHT-01
+    level: Node
+    statement: >-
+      The hero carries at most limitGrams (inclusive). Carried weight is the sum of items in the pack,
+      items worn (equipped) and items inside the pockets of pouches that are themselves in the pack or
+      worn; a reinforced pouch weighs reinforcedPouchExtraGrams more. Through the public facade, every
+      operation that gains weight (moving an item or a pouch with its contents into a carried place,
+      buying the crafting kit, taking a pick, mining ore) is refused when it would exceed the limit;
+      every other business operation keeps or reduces carried weight and is never refused for weight,
+      also in a legacy over-limit state. Equipping happens only through equip, from the pack; a transfer
+      into "equipped" is always refused; sold and used items cannot be obtained again; crafting, smithing and reinforcing take
+      materials from the pack only.
+    failure: >-
+      A refused business operation changes nothing: money, the mine loan flag, the ore vein, every item
+      (location, position, order) and all counters stay exactly as before. Moving items out of the
+      carried places or between them is never refused for weight, even when an old save is already over
+      the limit (other rules, such as the guard ban, may still refuse it).
+    obligations: [OBL-WEIGHT-1, OBL-WEIGHT-2, OBL-WEIGHT-3, OBL-WEIGHT-4, OBL-WEIGHT-5, OBL-WEIGHT-6, OBL-WEIGHT-7, OBL-WEIGHT-8, OBL-WEIGHT-9, OBL-WEIGHT-10, OBL-WEIGHT-11, OBL-WEIGHT-12, OBL-WEIGHT-13, OBL-WEIGHT-14, OBL-WEIGHT-15]
+  - id: WEIGHT-02
+    level: Chromium
+    statement: >-
+      The item card shows an item's weight in kilograms (a mug shows 0,25 kg); picking up the mug from
+      the chest raises the hero's weight from 2,2 to 2,45 kg and the value survives a reload.
+    failure: The displayed weight differs from the carried weight or is lost after reload.
+    obligations: []
+
+obligations:
+  - id: OBL-WEIGHT-1
+    rule: WEIGHT-01
+    kind: composition
+    statement: Carried weight equals the sum over the carried locations of T-WEIGHT-1 (pockets only while their pouch is carried; reinforced pouch +100 g).
+  - id: OBL-WEIGHT-2
+    rule: WEIGHT-01
+    kind: invariant
+    statement: A new game wears exactly newGameEquipped (2200 g carried), has an empty pack (newGamePack) and the chest holds newGameChest.
+  - id: OBL-WEIGHT-3
+    rule: WEIGHT-01
+    kind: boundary
+    statement: Moving an item, a pouch with its contents, or a reinforced pouch from a non-carried into a carried location (including from a pocket of a non-carried pouch into a pocket of a carried pouch) succeeds when the result is exactly limitGrams and is refused when the result would be limitGrams + gramStep.
+  - id: OBL-WEIGHT-4
+    rule: WEIGHT-01
+    kind: boundary
+    statement: Buying the crafting kit (850 g) succeeds when the result is exactly limitGrams and is refused at limitGrams + gramStep, even with enough money.
+  - id: OBL-WEIGHT-5
+    rule: WEIGHT-01
+    kind: boundary
+    statement: Taking a pick (3000 g) from the merchant or as the mine loan succeeds when the result is exactly limitGrams and is refused at limitGrams + gramStep. The mine loan pick is worn; the hand item it replaces goes to the pack, and only the 3000 g of the pick are checked. A refusal does not use up the loan.
+  - id: OBL-WEIGHT-6
+    rule: WEIGHT-01
+    kind: boundary
+    statement: Mining is atomic. A strike adds exactly normalYield or preciseYield pieces of ore and costs one unit of vein stock; when the whole yield does not fit, nothing is mined (no partial yield, no fallback from precise to normal) and the vein is untouched.
+  - id: OBL-WEIGHT-7
+    rule: WEIGHT-01
+    kind: frame
+    statement: Every refused business operation, whatever the reason (weight, money, loan, missing material or tool, location rules), leaves the complete game state deep-equal to the state before the call. The order of the checks is not specified.
+  - id: OBL-WEIGHT-8
+    rule: WEIGHT-01
+    kind: path
+    statement: Moves between carried locations (pack and pockets of carried pouches, and taking a worn item off into them) are never refused for weight and do not change carried weight. A transfer into "equipped" is governed by OBL-WEIGHT-13.
+  - id: OBL-WEIGHT-9
+    rule: WEIGHT-01
+    kind: path
+    statement: Moving an item from a carried to a non-carried location is never refused for weight, also from a legacy over-limit state built with setup operations. If another rule refuses the move, OBL-WEIGHT-7 applies.
+  - id: OBL-WEIGHT-10
+    rule: WEIGHT-01
+    kind: invariant
+    statement: From any reachable state at or under the limit, no sequence of business operations (data.operations.business) makes carried weight exceed limitGrams. Reachable means a new game or a setup-built state that satisfies data.structuralInvariants. Setup-only operations (data.operations.setupOnly) are excluded.
+  - id: OBL-WEIGHT-11
+    rule: WEIGHT-01
+    kind: invariant
+    statement: equip, craft, smith, reinforce, sell, unlockVault, advanceDay and moves out of or between carried locations never increase carried weight and are never refused for weight, also in a legacy over-limit state (T-WEIGHT-4). Accepted means the operation took its effect (the item is worn, the pouch reinforced, the item moved, the day number grows by one). Operations that gain weight are refused in that state.
+  - id: OBL-WEIGHT-12
+    rule: WEIGHT-01
+    kind: path
+    statement: Business operations keep data.structuralInvariants. A pouch cannot be put into a pocket and a non-empty pouch cannot be sold; both are refused under OBL-WEIGHT-7.
+  - id: OBL-WEIGHT-13
+    rule: WEIGHT-01
+    kind: path
+    statement: An item is equipped only through equip, only from the pack, and the item it replaces goes to the pack. A transfer into "equipped" is always refused, whatever the item and its source (Q-WEIGHT-4), under OBL-WEIGHT-7.
+  - id: OBL-WEIGHT-14
+    rule: WEIGHT-01
+    kind: path
+    statement: Sold and used items cannot be obtained again by any business operation; an attempt is refused under OBL-WEIGHT-7.
+  - id: OBL-WEIGHT-15
+    rule: WEIGHT-01
+    kind: path
+    statement: craft, smith and reinforce take their materials from the pack only (not from pockets, the chest or anywhere else) and put the product into the pack; reinforce needs the pouch in the pack or worn; unlockVault needs the key in the pack or in a pocket of a carried pouch. Otherwise the operation is refused under OBL-WEIGHT-7.
+
+tables:
+  - id: T-WEIGHT-1
+    title: Which locations count as carried
+    columns: [location, counted]
+    rows:
+      - [pack, true]
+      - [equipped, true]
+      - [pocket of a pouch that is in the pack, true]
+      - [pocket of a pouch that is equipped, true]
+      - [pocket of a pouch that is in the chest or anywhere else, false]
+      - [chest, false]
+      - [cache, false]
+      - [vault, false]
+      - ["NPC (scout, raider, foreman)", false]
+      - ["guard:<depth>", false]
+      - [sold, false]
+      - [used, false]
+    obligations: [OBL-WEIGHT-1]
+  - id: T-WEIGHT-2
+    title: Weight check by kind of move
+    columns: [from, to, weight checked, refused when]
+    rows:
+      - [non-carried, carried, true, carried + moved weight (incl. pouch contents and reinforcement) > limitGrams]
+      - [carried, carried, false, never for weight]
+      - [carried, non-carried, false, never for weight]
+      - [non-carried, non-carried, false, never for weight]
+      - [sold or used, anywhere, false, always (OBL-WEIGHT-14)]
+      - [any, "equipped (transfer)", false, always (OBL-WEIGHT-13); equip is the only way to put things on]
+      - [pouch, any pocket, false, always (structural invariant S1)]
+    obligations: [OBL-WEIGHT-3, OBL-WEIGHT-8, OBL-WEIGHT-9, OBL-WEIGHT-12, OBL-WEIGHT-13, OBL-WEIGHT-14]
+  - id: T-WEIGHT-3
+    title: Boundary examples (L1)
+    columns: [operation, carried before (g), added (g), result]
+    rows:
+      - [buy crafting kit, 19150, 850, accepted]
+      - [buy crafting kit, 19160, 850, refused]
+      - [take pick from merchant, 17000, 3000, accepted]
+      - [take pick from merchant, 17010, 3000, refused]
+      - [take pick as mine loan, 17000, 3000, accepted]
+      - [take pick as mine loan, 17010, 3000, refused]
+      - [mine copper normally, 18800, 1200, accepted]
+      - [mine copper normally, 18810, 1200, refused]
+      - [mine copper precisely, 17600, 2400, accepted]
+      - [mine copper precisely, 17610, 2400, refused]
+      - [mine iron precisely, 17000, 3000, accepted]
+      - [mine iron precisely, 17010, 3000, refused]
+      - [move mug from chest to pack, 19750, 250, accepted]
+      - [move mug from chest to pack, 19760, 250, refused]
+      - [move pouch with 2 thread from chest to pack, 19600, 400, accepted]
+      - [move pouch with 2 thread from chest to pack, 19610, 400, refused]
+      - [move thimble from chest to pack, 19990, 10, accepted]
+      - [move thimble from chest to pack, 20000, 10, refused]
+      - [mine iron normally, 18500, 1500, accepted]
+      - [mine iron normally, 18510, 1500, refused]
+      - [move reinforced pouch from chest to pack, 19600, 400, accepted]
+      - [move reinforced pouch from chest to pack, 19610, 400, refused]
+      - [move mug from a pocket of a chest pouch into a pocket of a pack pouch, 19750, 250, accepted]
+      - [move mug from a pocket of a chest pouch into a pocket of a pack pouch, 19760, 250, refused]
+    obligations: [OBL-WEIGHT-3, OBL-WEIGHT-4, OBL-WEIGHT-5, OBL-WEIGHT-6]
+  - id: T-WEIGHT-4
+    title: Legacy over-limit state (setup-built, 21000 g before the action) (L1)
+    columns: [operation, carried before (g), result, change (g)]
+    rows:
+      - [equip vest from the pack, 21000, accepted, 0]
+      - [craft a pouch, 21000, accepted, -550]
+      - [smith a clasp, 21000, accepted, -2300]
+      - [smith a blade, 21000, accepted, -2800]
+      - [reinforce a pouch in the pack, 21000, accepted, 0]
+      - [sell a brooch, 21000, accepted, -50]
+      - [unlock the vault with a key from the pack, 21000, accepted, -50]
+      - [move mug from pack to chest, 21000, accepted, -250]
+      - [move mug from pack into a pocket of a pack pouch, 21000, accepted, 0]
+      - [advance the day, 21000, accepted, 0]
+      - [buy crafting kit, 21000, refused, 0]
+      - [take pick from merchant, 21000, refused, 0]
+      - [take pick as mine loan, 21000, refused, 0]
+      - [move mug from chest to pack, 21000, refused, 0]
+    obligations: [OBL-WEIGHT-9, OBL-WEIGHT-11]
+
+  - id: T-WEIGHT-5
+    title: Equip only through equip; no re-acquisition (L1)
+    columns: [operation, result]
+    rows:
+      - [transfer mug from chest to equipped, refused]
+      - [transfer vest from pack to equipped, refused]
+      - [transfer worn knife to equipped, refused]
+      - [transfer sold brooch to pack, refused]
+      - [transfer sold brooch to chest, refused]
+      - [transfer used key to pack, refused]
+      - [equip machete from pack (knife goes to pack), accepted]
+      - [transfer worn knife to pack, accepted]
+    obligations: [OBL-WEIGHT-8, OBL-WEIGHT-13, OBL-WEIGHT-14]
+
+interactions:
+  tracked: [Weight, Money, Inventory, OreStock, Loan, Layout]
+  operations:
+    - operation: transfer (non-carried → carried)
+      cells:
+        Weight: { effect: impact, why: "adds the moved weight incl. pocket contents and reinforcement; checked (OBL-3)" }
+        Money: { effect: no-impact, why: "moving is free; sold items cannot come back (OBL-14), so no refund path" }
+        Inventory: { effect: impact, why: "changes the item's owner; pockets travel with their pouch" }
+        OreStock: { effect: no-impact, why: "vein untouched" }
+        Loan: { effect: no-impact, why: "loan flag is changed only by takePick(mine)" }
+        Layout: { effect: impact, why: "position and order of the moved item change; unchanged on refusal (OBL-7)" }
+    - operation: transfer (carried → carried)
+      cells:
+        Weight: { effect: no-impact, why: "both places are carried; never refused for weight (OBL-8)" }
+        Money: { effect: no-impact, why: "free" }
+        Inventory: { effect: impact, why: "changes the owner (pack, pocket of a carried pouch); equipped is never a transfer target (OBL-13)" }
+        OreStock: { effect: no-impact, why: "unrelated" }
+        Loan: { effect: no-impact, why: "unrelated" }
+        Layout: { effect: impact, why: "position changes" }
+    - operation: transfer (carried → non-carried)
+      cells:
+        Weight: { effect: impact, why: "decreases; never refused for weight, also over the limit (OBL-9)" }
+        Money: { effect: no-impact, why: "free" }
+        Inventory: { effect: impact, why: "changes the owner; the guard ban may refuse (OBL-7)" }
+        OreStock: { effect: no-impact, why: "unrelated" }
+        Loan: { effect: no-impact, why: "unrelated" }
+        Layout: { effect: impact, why: "position changes" }
+    - operation: transfer (non-carried → non-carried)
+      cells:
+        Weight: { effect: no-impact, why: "neither place is carried" }
+        Money: { effect: no-impact, why: "free" }
+        Inventory: { effect: impact, why: "changes the owner; legality of sources such as vault, NPC or guard is BAG (GAP-WEIGHT-4)" }
+        OreStock: { effect: no-impact, why: "unrelated" }
+        Loan: { effect: no-impact, why: "unrelated" }
+        Layout: { effect: impact, why: "position changes" }
+    - operation: equip
+      cells:
+        Weight: { effect: no-impact, why: "source must be the pack and the replaced item returns to the pack; both carried (OBL-13)" }
+        Money: { effect: no-impact, why: "free" }
+        Inventory: { effect: impact, why: "item worn, replaced item to the pack" }
+        OreStock: { effect: no-impact, why: "unrelated" }
+        Loan: { effect: no-impact, why: "unrelated" }
+        Layout: { effect: impact, why: "the replaced item gets a pack position" }
+    - operation: sell
+      cells:
+        Weight: { effect: impact, why: "only an item from the pack, never a non-empty pouch; decrease (OBL-11, OBL-12)" }
+        Money: { effect: impact, why: "adds the price" }
+        Inventory: { effect: impact, why: "item becomes sold and cannot come back (OBL-14)" }
+        OreStock: { effect: no-impact, why: "unrelated" }
+        Loan: { effect: no-impact, why: "selling the loan pick is a TRADE question (GAP-WEIGHT-3); the flag is not reset" }
+        Layout: { effect: no-impact, why: "sold items leave the board" }
+    - operation: buy
+      cells:
+        Weight: { effect: impact, why: "adds 850 g; checked (OBL-4)" }
+        Money: { effect: impact, why: "costs 6; not spent on refusal" }
+        Inventory: { effect: impact, why: "adds leather ×2 and thread to the pack" }
+        OreStock: { effect: no-impact, why: "unrelated" }
+        Loan: { effect: no-impact, why: "unrelated" }
+        Layout: { effect: impact, why: "new items get pack positions and ids" }
+    - operation: craft
+      cells:
+        Weight: { effect: impact, why: "decrease of 550 g: 2 leather + thread from the pack become one pouch (OBL-11, OBL-15)" }
+        Money: { effect: no-impact, why: "crafting is free" }
+        Inventory: { effect: impact, why: "materials used, pouch added" }
+        OreStock: { effect: no-impact, why: "unrelated" }
+        Loan: { effect: no-impact, why: "unrelated" }
+        Layout: { effect: impact, why: "product gets a pack position and id" }
+    - operation: takePick (merchant)
+      cells:
+        Weight: { effect: impact, why: "adds 3000 g; checked (OBL-5)" }
+        Money: { effect: impact, why: "costs 4; not spent on refusal" }
+        Inventory: { effect: impact, why: "pick added to the pack" }
+        OreStock: { effect: no-impact, why: "unrelated" }
+        Loan: { effect: no-impact, why: "merchant pick is not the loan" }
+        Layout: { effect: impact, why: "pack position and id" }
+    - operation: takePick (mine loan)
+      cells:
+        Weight: { effect: impact, why: "adds 3000 g; checked; the replaced hand item stays carried in the pack (OBL-5)" }
+        Money: { effect: no-impact, why: "loan is free" }
+        Inventory: { effect: impact, why: "pick worn, replaced hand item to the pack" }
+        OreStock: { effect: no-impact, why: "unrelated" }
+        Loan: { effect: impact, why: "set once per game; not used up by a refusal" }
+        Layout: { effect: impact, why: "positions and id" }
+    - operation: extractOre
+      cells:
+        Weight: { effect: impact, why: "adds the whole yield × ore weight or nothing (OBL-6)" }
+        Money: { effect: no-impact, why: "free" }
+        Inventory: { effect: impact, why: "ore added to the pack" }
+        OreStock: { effect: impact, why: "one unit per strike; untouched on refusal" }
+        Loan: { effect: no-impact, why: "unrelated" }
+        Layout: { effect: impact, why: "pack positions and ids" }
+    - operation: smith
+      cells:
+        Weight: { effect: impact, why: "decrease: clasp −2300 g, blade −2800 g; ore from the pack only (OBL-11, OBL-15)" }
+        Money: { effect: no-impact, why: "free" }
+        Inventory: { effect: impact, why: "ore used, product added" }
+        OreStock: { effect: no-impact, why: "vein untouched" }
+        Loan: { effect: no-impact, why: "unrelated" }
+        Layout: { effect: impact, why: "product position and id" }
+    - operation: reinforce
+      cells:
+        Weight: { effect: no-impact, why: "clasp from the pack (−100 g) and pouch in the pack or worn (+100 g): net 0 (OBL-11, OBL-15)" }
+        Money: { effect: no-impact, why: "free" }
+        Inventory: { effect: impact, why: "clasp used, pouch reinforced" }
+        OreStock: { effect: no-impact, why: "unrelated" }
+        Loan: { effect: no-impact, why: "unrelated" }
+        Layout: { effect: no-impact, why: "no positions change" }
+    - operation: unlockVault
+      cells:
+        Weight: { effect: impact, why: "carried key used (−50 g); loot appears in the vault, not carried (OBL-11, OBL-15)" }
+        Money: { effect: no-impact, why: "free" }
+        Inventory: { effect: impact, why: "key used, vault items created" }
+        OreStock: { effect: no-impact, why: "unrelated" }
+        Loan: { effect: no-impact, why: "unrelated" }
+        Layout: { effect: impact, why: "vault items get ids and positions" }
+    - operation: advanceDay
+      cells:
+        Weight: { effect: no-impact, why: "touches only non-carried items (expiry, NPC and cache returns to the chest, chest restock); never increases carried weight (OBL-11)" }
+        Money: { effect: no-impact, why: "unrelated" }
+        Inventory: { effect: impact, why: "expired items removed, stored items back to the chest, chest restocked" }
+        OreStock: { effect: impact, why: "veins replenished" }
+        Loan: { effect: no-impact, why: "loan is per game" }
+        Layout: { effect: impact, why: "chest positions, hero position and counters" }
+
+gaps:
+  - id: GAP-WEIGHT-1
+    text: >-
+      Combat loot, defeat recovery and other UI-only flows live in DOM modules and are not reachable through the
+      facade. Code reading found no weight bypass (loot appears at guard:<depth> and is picked up only through
+      transfer, which is checked; recoverAtGate moves no items), but nothing automated covers it. Owner decision:
+      combat and UI must not bypass the limit; Chromium obligations are deferred to Phase 6/7.
+  - id: GAP-WEIGHT-2
+    text: WEIGHT-02 (display format and persistence) is covered only by the existing Chromium test at level L3; the display format is not part of WEIGHT.
+  - id: GAP-WEIGHT-3
+    text: Selling the mine loan pick and its effect on the loan flag belong to TRADE.
+  - id: GAP-WEIGHT-4
+    text: Legality of transfer sources other than sold and used (vault, NPC, guard, cache) belongs to BAG; WEIGHT only requires the weight check when the target is carried.
+
+openQuestions:
+  - id: Q-WEIGHT-1
+    text: Is any operation other than those in T-WEIGHT-3 allowed to increase carried weight without a check (craft, smith, reinforce, day change)?
+    answer: No. They keep or decrease carried weight (OBL-WEIGHT-11, T-WEIGHT-4).
+    answeredBy: owner 2026-12-16
+  - id: Q-WEIGHT-2
+    text: In an over-limit state (old save), which operations are allowed?
+    answer: Every operation that keeps or reduces weight, subject to the other business rules; weight-gaining operations are refused (OBL-WEIGHT-11, T-WEIGHT-4).
+    answeredBy: owner 2026-12-16
+  - id: Q-WEIGHT-3
+    text: >-
+      The implementation diverges from OBL-WEIGHT-13 (PD-WEIGHT-1, transfer into "equipped" bypasses equip) and
+      OBL-WEIGHT-14 (PD-WEIGHT-2, sold and used items can be taken back). A clean target must pass the frozen suite
+      in Phase 3. Fix both through an implementer PR before the freeze (proposed), or keep them as recorded
+      disputes and exclude OBL-13/14 from the experiment's clean-target requirement?
+    answer: Fix both API defects through the implementer and verification cycle before the freeze.
+    answeredBy: owner 2026-12-16
+  - id: Q-WEIGHT-4
+    text: >-
+      What should transfer(x, "equipped") do: always refuse (equip is the only way to put things on; proposed, the UI
+      already works that way), or behave exactly like equip (pack only, replaced item to the pack)?
+    answer: Always refused. Equipping only through equip().
+    answeredBy: owner 2026-12-16
+  - id: Q-WEIGHT-5
+    text: >-
+      A precise strike on a vein with stock 1 yields 2 pieces and leaves stock 0 (one strike costs one unit,
+      observed in the implementation). Is that the intent?
+    answer: Confirmed. A precise strike yields two pieces and uses one unit of vein stock.
+    answeredBy: owner 2026-12-16
+  - id: Q-WEIGHT-6
+    text: Accept GAP-WEIGHT-2 (display format outside WEIGHT) and GAP-WEIGHT-3 (selling the loan pick goes to TRADE)?
+    answer: Gaps accepted. The existing Chromium tests are kept.
+    answeredBy: owner 2026-12-16

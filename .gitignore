@@ -5,3 +5,11 @@ playwright-report/
 .node-rules.txt
 .stryker-tmp/
 reports/mutation/
+
+# Harness: per-worktree role state and audit (never committed)
+.harness-role
+.harness-guard.json
+.harness-audit.jsonl
+# Written into the working directory by the owner's global Claude Code hooks
+logs/
+.claude/data/

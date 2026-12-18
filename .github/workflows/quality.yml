@@ -63,6 +63,32 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  classify:
+    name: Harness path classification (advisory)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # Phase 1: report only. This job runs PR-controlled code, so it cannot be an enforcement gate
+    # (threat model T5); the trusted policy job arrives in Phase 4.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run harness:selftest
+      - name: Classify changed paths
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          npm run -s harness:classify -- --base "origin/$BASE_REF" | tee classify.txt
+          { echo '### Harness path classification (advisory)'; echo '```'; cat classify.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
   observability:
     needs: verify
     if: github.event_name != 'pull_request'

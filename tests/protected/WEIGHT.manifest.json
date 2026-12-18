@@ -1,0 +1,245 @@
+{
+  "schema": 1,
+  "feature": "WEIGHT",
+  "level": "L1",
+  "files": [
+    "tests/protected/WEIGHT.test.ts"
+  ],
+  "cases": [
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-4 · T-WEIGHT-3 #1 buy crafting kit at 19150 g → accepted",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-4"
+    },
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-4 · T-WEIGHT-3 #2 buy crafting kit at 19160 g → refused",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-4"
+    },
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-5 · T-WEIGHT-3 #3 take pick from merchant at 17000 g → accepted",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-5"
+    },
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-5 · T-WEIGHT-3 #4 take pick from merchant at 17010 g → refused",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-5"
+    },
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-5 · T-WEIGHT-3 #5 take pick as mine loan at 17000 g → accepted",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-5"
+    },
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-5 · T-WEIGHT-3 #6 take pick as mine loan at 17010 g → refused",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-5"
+    },
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-6 · T-WEIGHT-3 #7 mine copper normally at 18800 g → accepted",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-6"
+    },
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-6 · T-WEIGHT-3 #8 mine copper normally at 18810 g → refused",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-6"
+    },
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-6 · T-WEIGHT-3 #9 mine copper precisely at 17600 g → accepted",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-6"
+    },
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-6 · T-WEIGHT-3 #10 mine copper precisely at 17610 g → refused",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-6"
+    },
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-6 · T-WEIGHT-3 #11 mine iron precisely at 17000 g → accepted",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-6"
+    },
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-6 · T-WEIGHT-3 #12 mine iron precisely at 17010 g → refused",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-6"
+    },
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-3 · T-WEIGHT-3 #13 move mug from chest to pack at 19750 g → accepted",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-3"
+    },
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-3 · T-WEIGHT-3 #14 move mug from chest to pack at 19760 g → refused",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-3"
+    },
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-3 · T-WEIGHT-3 #15 move pouch with 2 thread from chest to pack at 19600 g → accepted",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-3"
+    },
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-3 · T-WEIGHT-3 #16 move pouch with 2 thread from chest to pack at 19610 g → refused",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-3"
+    },
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-3 · T-WEIGHT-3 #17 move thimble from chest to pack at 19990 g → accepted",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-3"
+    },
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-3 · T-WEIGHT-3 #18 move thimble from chest to pack at 20000 g → refused",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-3"
+    },
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-6 · T-WEIGHT-3 #19 mine iron normally at 18500 g → accepted",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-6"
+    },
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-6 · T-WEIGHT-3 #20 mine iron normally at 18510 g → refused",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-6"
+    },
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-3 · T-WEIGHT-3 #21 move reinforced pouch from chest to pack at 19600 g → accepted",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-3"
+    },
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-3 · T-WEIGHT-3 #22 move reinforced pouch from chest to pack at 19610 g → refused",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-3"
+    },
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-3 · T-WEIGHT-3 #23 move mug from a pocket of a chest pouch into a pocket of a pack pouch at 19750 g → accepted",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-3"
+    },
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-3 · T-WEIGHT-3 #24 move mug from a pocket of a chest pouch into a pocket of a pack pouch at 19760 g → refused",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-3"
+    },
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-11 · T-WEIGHT-4 #1 equip vest from the pack at 21000 g → accepted",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-11"
+    },
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-11 · T-WEIGHT-4 #2 craft a pouch at 21000 g → accepted",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-11"
+    },
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-11 · T-WEIGHT-4 #3 smith a clasp at 21000 g → accepted",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-11"
+    },
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-11 · T-WEIGHT-4 #4 smith a blade at 21000 g → accepted",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-11"
+    },
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-11 · T-WEIGHT-4 #5 reinforce a pouch in the pack at 21000 g → accepted",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-11"
+    },
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-11 · T-WEIGHT-4 #6 sell a brooch at 21000 g → accepted",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-11"
+    },
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-11 · T-WEIGHT-4 #7 unlock the vault with a key from the pack at 21000 g → accepted",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-11"
+    },
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-11 · T-WEIGHT-4 #8 move mug from pack to chest at 21000 g → accepted",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-11"
+    },
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-11 · T-WEIGHT-4 #9 move mug from pack into a pocket of a pack pouch at 21000 g → accepted",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-11"
+    },
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-11 · T-WEIGHT-4 #10 advance the day at 21000 g → accepted",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-11"
+    },
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-11 · T-WEIGHT-4 #11 buy crafting kit at 21000 g → refused",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-11"
+    },
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-11 · T-WEIGHT-4 #12 take pick from merchant at 21000 g → refused",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-11"
+    },
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-11 · T-WEIGHT-4 #13 take pick as mine loan at 21000 g → refused",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-11"
+    },
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-11 · T-WEIGHT-4 #14 move mug from chest to pack at 21000 g → refused",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-11"
+    },
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-13 · T-WEIGHT-5 #1 transfer mug from chest to equipped → refused",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-13"
+    },
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-13 · T-WEIGHT-5 #2 transfer vest from pack to equipped → refused",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-13"
+    },
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-13 · T-WEIGHT-5 #3 transfer worn knife to equipped → refused",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-13"
+    },
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-14 · T-WEIGHT-5 #4 transfer sold brooch to pack → refused",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-14"
+    },
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-14 · T-WEIGHT-5 #5 transfer sold brooch to chest → refused",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-14"
+    },
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-14 · T-WEIGHT-5 #6 transfer used key to pack → refused",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-14"
+    },
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-13 · T-WEIGHT-5 #7 equip machete from pack (knife goes to pack) → accepted",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-13"
+    },
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-8 · T-WEIGHT-5 #8 transfer worn knife to pack → accepted",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-8"
+    },
+    {
+      "id": "WEIGHT-01 · OBL-WEIGHT-1 · equipped pouch retains its weight and contents",
+      "rule": "WEIGHT-01",
+      "obligation": "OBL-WEIGHT-1"
+    }
+  ]
+}

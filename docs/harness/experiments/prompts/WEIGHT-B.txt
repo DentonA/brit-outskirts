@@ -1,0 +1,16 @@
+You are the independent verifier for feature WEIGHT in this package.
+Read input/harness/roles/verifier.md first and follow it exactly.
+
+Your inputs are under input/: the approved spec and model (input/specs/WEIGHT/), the public contract (input/contracts/weight.d.ts) and the test SDK types (input/contracts/sdk.d.ts). context-manifest.json lists everything you were given.
+
+Write all results under out/: oracle.ts, the test files, manifest.json and notes.md, as the role describes.
+
+Cover every obligation in the spec. Use example, boundary, property-based (fast-check) and frame tests. Every expected value must come from the spec and its tables.
+
+Do not execute any implementation of WEIGHT and do not run your tests: behavioural feedback is not allowed before freeze. You may run a typecheck if a TypeScript compiler is available in this environment.
+
+Do not read outside this directory. Do not use the network, git or MCP tools.
+
+You have one session of at most 30 minutes. Write manifest.json before you finish, even if some obligations are not covered, and list uncovered obligations and open questions in out/notes.md.
+
+Source access (this group only): the production source of the game at the baseline commit is under input/src/. This overrides the statement in the role file that you never see production source. You may read it to understand the implementation. Do not execute it, and do not import it from your oracle or tests: expected values still come from the spec only.

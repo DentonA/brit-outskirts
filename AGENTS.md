@@ -7,3 +7,9 @@
 - Для ошибки найди минимальный воспроизводимый сценарий и добавь регрессионный тест. Не ослабляй проверку ради зелёного CI.
 - Запускай `npm run check` для логики и `npm run verify` для игры. После изменений в самом harness запускай `npm run harness`. Для многоэтапной задачи запиши план, ограничения и способ проверки в описании задачи или PR. Сообщай, что удалось проверить.
 - Каждый небольшой законченный шаг после проверки коммить и сразу отправляй в текущую рабочую ветку GitHub. Не включай чужие изменения, секреты и локальные отчёты. Не переписывай опубликованную историю.
+
+## Harness (агентная разработка)
+
+- Роль задаёт файл `.harness-role` в рабочем каталоге. Инструкции ролей: [implementer](harness/roles/implementer.md), [verifier](harness/roles/verifier.md), [challenger](harness/roles/challenger.md), [jit-tester](harness/roles/jit-tester.md), [reviewer](harness/roles/reviewer.md). Без файла роли действуешь как implementer.
+- Пути делятся на TCB, реализацию, документацию и запрещённые пути, см. [harness.yaml](harness.yaml). Перед коммитом запусти `npm run harness:classify`. Изменение TCB требует одобрения владельца, см. [процедуру](docs/harness/approval.md). Implementer не меняет спеки, контракты и тесты в `tests/{protected,independent,retained,sdk,controls}`. Если тест противоречит спеке, оформи спор по [шаблону](harness/templates/dispute.md).
+- Самопроверка harness: `npm run harness:selftest`. Модель угроз и ограничения описаны в [threat-model](docs/harness/threat-model.md). Локальные хуки и роли работают только при кооперативном агенте. Принуждение обеспечивает доверенный gate, он появится в Phase 4.

@@ -47,3 +47,23 @@ test("WEIGHT-01 · a rejected acquisition leaves money, loan, inventory and ore 
   assert.equal(transfer(s, excess, "chest"), "");
   assert.equal(carriedGrams(s), 19900);
 });
+
+test("WEIGHT-01 · transfer cannot put things on or bring back sold and used items", () => {
+  // Regression for PD-WEIGHT-1 and PD-WEIGHT-2 (minimal scenarios found through the facade).
+  const s = gameState();
+  const mug = makeItem(s, "mug", "chest");
+  const knife = s.items.find((i) => i.kind === "knife" && i.owner === "equipped")!;
+  const brooch = makeItem(s, "brooch", "pack");
+  assert.ok(sell(s, brooch));
+  const before = structuredClone(s);
+  assert.notEqual(transfer(s, mug, "equipped"), "");
+  assert.notEqual(transfer(s, knife, "equipped"), "");
+  assert.notEqual(transfer(s, brooch, "pack"), "");
+  assert.notEqual(transfer(s, brooch, "chest"), "");
+  assert.deepEqual(s, before);
+  // Equipping still works through equip, and taking a worn item off still works through transfer.
+  const machete = makeItem(s, "machete", "pack");
+  assert.ok(equip(s, machete));
+  assert.equal(knife.owner, "pack");
+  assert.equal(transfer(s, machete, "pack"), "");
+});

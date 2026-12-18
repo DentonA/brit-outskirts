@@ -1,0 +1,7 @@
+phase,task,human_minutes,model,input_tokens,output_tokens,model_cost_usd,ci_minutes,ci_cost_usd,review_minutes,kind,evidence
+2,WEIGHT spec challenge (claude -p headless),UNKNOWN,claude-opus-5-5 + claude-haiku-5-5,UNKNOWN,UNKNOWN,1.29 (notional; subscription; extra spend 0),0,0,UNKNOWN,one_off,docs/harness/slices/WEIGHT-challenge.md
+0,ISO-02 cooperative canary session (refused; not evidence),UNKNOWN,claude-opus-5-5,UNKNOWN,UNKNOWN,0.01 (notional; subscription; extra spend 0),0,0,UNKNOWN,one_off,docs/harness/isolation.md
+0,ISO-01/ISO-03 Docker probe and controls (no model),UNKNOWN,none,0,0,0,0,0,UNKNOWN,recurring,docs/harness/isolation.md
+2,WEIGHT spec v2 + L1 + implementer fix PD-1/2 (agent session),UNKNOWN,claude-opus-5-5 (interactive session),UNKNOWN,UNKNOWN,UNKNOWN (subscription; extra spend 0),0,0,UNKNOWN,one_off,docs/harness/slices/WEIGHT-challenge-resolution.md
+2,Holdout re-validation on ead2fee (no model),UNKNOWN,none,0,0,0,0,0,UNKNOWN,recurring,docs/harness/experiments/WEIGHT-prereg.md
+3,Holdout re-validation on 5a92d4a + hard sample H01-H11 (validator; no model),UNKNOWN,none,0,0,0,0,0,UNKNOWN,one_off,docs/harness/experiments/WEIGHT-prereg.md
