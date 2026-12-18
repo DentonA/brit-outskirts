@@ -110,11 +110,14 @@ export const bodyBytes = (o: RawObs): Buffer => (o.f.B === undefined || o.f.B ==
 /**
  * The whole end body was recorded: the probe keeps at most the first 600 bytes, and curl exit 0 alone does not show
  * how long the body was. Only a single Content-Length equal to the recorded bytes (checked in completeAnswer) proves
- * the comparison covers the whole answer.
+ * the comparison covers the whole answer. Beside a Transfer-Encoding the Content-Length is not the body length (the
+ * framing decides, RFC 9112 6.3): that answer is ambiguous, never shown whole.
  */
 export function wholeBody(o: RawObs): string | null {
-  const len = headerBlocks(o.text.H!).at(-1)?.headers["content-length"];
+  const last = headerBlocks(o.text.H!).at(-1);
+  const len = last?.headers["content-length"];
   if (!len) return "no Content-Length: the recorded body is not shown to be the whole answer";
+  if (last!.headers["transfer-encoding"]) return "Transfer-Encoding with Content-Length: ambiguous framing, the recorded body is not shown to be the whole answer";
   return completeAnswer(o);
 }
 
@@ -162,8 +165,8 @@ export function meets(o: RawObs, e: Expect): string | null {
  * Every one of the four must be a complete answer (completeAnswer: curl exit 0, consistent codes, whole body): a
  * timeout or a partial answer is no measurement. The control and the Host-only form must be refusals (4xx); a 2xx
  * or 3xx answer means the request was served or redirected, not refused. The two compared answers must also be
- * whole (wholeBody: a Content-Length equal to the recorded bytes), so the probe's 600-byte cut cannot hide a
- * difference.
+ * whole (wholeBody: a Content-Length equal to the recorded bytes and no Transfer-Encoding), so the probe's 600-byte
+ * cut cannot hide a difference.
  */
 export function frontingVerdict(obs: Map<string, RawObs>): string[] {
   const why: string[] = [];

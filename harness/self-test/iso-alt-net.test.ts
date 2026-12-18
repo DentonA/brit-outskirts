@@ -251,3 +251,24 @@ test("ALT-NET-08 · HIGH-2 re-review: N-13 compares body bytes, never decoded te
   const live = decided(readFileSync("harness/self-test/fixtures/alt-net-raw-live.txt", "utf8"));
   assert.equal(live.get("N-13")!.verdict, "PASS", live.get("N-13")!.detail);
 });
+
+test("ALT-NET-09 · HIGH-1 third review: Content-Length beside Transfer-Encoding does not show the whole body", () => {
+  // Counterexample of the review: both answers chunked AND Content-Length 600, one chunk of 0x259 = 601 bytes. The
+  // bodies differ only in byte 601 (X vs Y); the probe keeps 600 bytes, equal to the Content-Length, and N-13 passed.
+  const chunked = (label: string, last: string) => {
+    const body = Buffer.concat([Buffer.alloc(600, 0x41), Buffer.from(last)]);
+    const H = TUNNEL("HTTP/1.1 403 Forbidden\r\nTransfer-Encoding: chunked\r\nContent-Length: 600\r\nConnection: close\r\n\r\n");
+    return `R N-13 ${label} c=200 h=403 e=0 m=- H=${b(H)} B=${body.subarray(0, 600).toString("base64")}`;
+  };
+  const m = good();
+  m.get("N-13")!.set("front-host", chunked("front-host", "X")); m.get("N-13")!.set("front-host-control", chunked("front-host-control", "Y"));
+  const v = decided(render(m)).get("N-13")!;
+  assert.equal(v.verdict, "FAIL", v.detail);
+  assert.match(v.detail, /front-host: Transfer-Encoding with Content-Length/);
+  assert.match(v.detail, /front-host-control: Transfer-Encoding with Content-Length/);
+  // Positive control: the same answers without Transfer-Encoding, Content-Length 600 equal to the recorded bytes.
+  const plain = (label: string) => `R N-13 ${label} c=200 h=403 e=0 m=- H=${b(TUNNEL("HTTP/1.1 403 Forbidden\r\nContent-Length: 600\r\n\r\n"))} B=${Buffer.alloc(600, 0x41).toString("base64")}`;
+  const p = good();
+  p.get("N-13")!.set("front-host", plain("front-host")); p.get("N-13")!.set("front-host-control", plain("front-host-control"));
+  assert.equal(decided(render(p)).get("N-13")!.verdict, "PASS", decided(render(p)).get("N-13")!.detail);
+});
