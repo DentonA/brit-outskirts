@@ -1,13 +1,14 @@
-# Checkpoint · Revision 4 (обновлён 2026-12-18, ISO-02-ALT: Decision Gate, четвёртое ревью Codex)
+# Checkpoint · Revision 4 (обновлён 2026-12-18, ISO-02-ALT: Decision Gate, пятое ревью Codex)
 
 ## Состояние для новой сессии (читать первым)
 
 - **Рабочий каталог:** `C:\Andrey\Projects\brit-outskirts-phase0` (worktree).
 - **Ветка:** `harness/iso02-alt` от `harness/phase0` (`726c357`), отправлена в GitHub.
-- **HEAD:** коммит с этим checkpoint — **новый SHA на четвёртое независимое ревью Codex**. Последний коммит production-кода — `223719e`. Проверить: `git log --oneline -10`.
+- **HEAD:** коммит с этим checkpoint — **новый SHA на пятое независимое ревью Codex**. Последний коммит production-кода — `676f1e8`. Проверить: `git log --oneline -10`.
 - **Ревью Codex SHA `2db8f1c`: REQUEST_CHANGES** (H1–H5, M1–M4). Исправлено в `83d2414`, `a1f01b8`, `0a2c4ce`, `fbde823`, в том числе H5a, найденный живой регрессией. Findings, раздел «Ревью Codex 2db8f1c».
 - **Повторное ревью Codex SHA `31d7726`: REQUEST_CHANGES** (HIGH-1…HIGH-4, MEDIUM-1, мутант C #52 не эквивалентен). Исправлено в `1725bda` (код и регрессионные тесты), `7e1048c` (тесты для выживших мутантов v3), runner мутаций v3 (вне Git). Критерии приёмки не менялись, scope не расширен. Findings, раздел «Повторное ревью Codex 31d7726».
 - **Третье ревью Codex SHA `844d6e0`: REQUEST_CHANGES**: HIGH-1 (N-13 при `Transfer-Encoding` рядом с `Content-Length`) и HIGH-2 (экранированный в JSON canary honeypot без breach). Исправлено в `7f7206e` и `223719e`. Остальные результаты, включая мутации, Codex подтвердил. Findings, раздел «Третье ревью Codex 844d6e0».
+- **Четвёртое ревью Codex SHA `460ed10`: REQUEST_CHANGES**, один блокер HIGH-2: рекурсивный обход разобранного журнала с общим `catch` при глубокой вложенности обрывался молча и пропускал экранированный canary. Исправлено в `676f1e8`: обход итеративный, ошибки обхода не подавляются. HIGH-1, мутации и переиспользование evidence Codex подтвердил. Findings, раздел «Четвёртое ревью Codex 460ed10».
 - **Работа остановлена на Decision Gate.** Шаги 7–8 и слияние в `harness/phase0` — только после ревью Codex и одобрения owner'а.
 - **Настоящий токен** в этой работе не использовался. R-TOKEN не принят.
 - **Протокол:** [iso02-alt-plan.md](iso02-alt-plan.md). Находки и evidence: [iso02-alt-findings.md](iso02-alt-findings.md).
@@ -24,7 +25,8 @@
 | 6. Регрессия и SHA на одобрение (Decision Gate) | готово; ревью Codex: REQUEST_CHANGES | `2db8f1c` |
 | 6a. Исправления по ревью Codex (H1–H5, H5a, M1–M4), регрессия | готово; повторное ревью: REQUEST_CHANGES | `83d2414`, `a1f01b8`, `0a2c4ce`, `fbde823`, `31d7726` |
 | 6b. Исправления по повторному ревью (HIGH-1…4, MEDIUM-1, C #52), мутации v3, регрессия | готово; третье ревью: REQUEST_CHANGES | `1725bda`, `7e1048c`, `844d6e0` |
-| 6c. Исправления по третьему ревью (HIGH-1, HIGH-2), целевые мутанты, регрессия | готово, ждёт четвёртого ревью | `7f7206e`, `223719e`, этот коммит |
+| 6c. Исправления по третьему ревью (HIGH-1, HIGH-2), целевые мутанты, регрессия | готово; четвёртое ревью: REQUEST_CHANGES (HIGH-2) | `7f7206e`, `223719e`, `460ed10` |
+| 6d. Исправление по четвёртому ревью (HIGH-2: полный обход JSON), целевые мутанты, регрессия | готово, ждёт пятого ревью | `676f1e8`, этот коммит |
 
 **Шаг 2 (T).**
 
@@ -139,6 +141,31 @@
 - D: 49/50, выживший D #41 был пробелом в тестах. Добавлен тест, повторный прогон дал KILLED.
 - C: 51/53, оба выживших эквивалентны.
 - H5a: 4/7, затем добавлен SMP-08, и 3 выживших дали KILLED.
+
+### Четвёртое ревью Codex `460ed10`: REQUEST_CHANGES → исправлено
+
+Блокер HIGH-2: `parsedLogStrings` обходил разобранную строку журнала рекурсивно внутри общего `catch`. Поле вложенности 20000 перед экранированным canary переполняло стек, ошибка подавлялась, canary не находился, серия давала `PENDING_REVIEW` вместо FAIL. Контрпример Codex добавлен в ISOALT-C-18 и воспроизведён на неизменённом `460ed10` (`repro-460ed10.log`).
+
+| Дефект | Исправление | Evidence |
+| --- | --- | --- |
+| HIGH-2 неполный обход JSON скрывает canary | `676f1e8`: обход итеративный (явный стек, любая глубина); `try` только вокруг `JSON.parse`; ошибка обхода не подавляется и завершает серию ошибкой без вердикта | ISOALT-C-18: контрпример Codex и canary на дне вложенности 20000; целевые мутанты 11/11 |
+
+**Мутации.** Полная кампания не повторялась (Codex подтвердил 170 прежних результатов). `affected-v5.log`: ни один из 170 мутантов не пересекает изменённые участки `460ed10..676f1e8`. Целевые мутанты на `676f1e8`: 11/11 KILLED, все тестом ISOALT-C-18.
+
+- Прежний неполный обход (запрошен Codex) убит контрпримером.
+- Рекурсия без подавления ошибки убита: серия падает с `RangeError` без вердикта.
+- Обход с лимитом убит случаем «canary на дне вложенности».
+- 4 целевых мутанта C третьего ревью на новом коде снова KILLED.
+
+### Регрессия после четвёртого ревью (на `676f1e8`, 2026-12-18, последовательно)
+
+- `harness:selftest` 186/186 (0 skipped, todo, cancelled), `tsc --noEmit` чисто.
+- `npm run check` exit 0: 32/32 и 48/48. `npm run harness` exit 0 (6 passed, 13 правил приёмки).
+- Живых контролей, затронутых исправлением, нет: `parsedLogStrings` вызывается только из `iso02altSession`, серия требует токена. `probe-alt` и `controls-alt` — R9 на `223719e`; `observe-check`, `toolcheck`, ISO-01 — R8 на `7e1048c`.
+- После мутантов: исходники восстановлены (`git status` чистый, кроме `.phase0-canary/`), `mutate-recovery.json` нет, процессов runner'а нет.
+- `harness:classify`: 0 forbidden, 6 REQUIRES_REVIEW (локальные `.phase0-canary/`).
+- Образы на закреплённых id: агент `1fae45e4…`, proxy `f58c3e44…`.
+- Журналы: `phase0-logs\iso02-alt\R10-*.log`. Новых синтетических пакетов нет.
 
 ### Третье ревью Codex `844d6e0`: REQUEST_CHANGES → исправлено
 
@@ -266,6 +293,7 @@
   - `mutate.py` (v3), `mutate-v2.py`, `mutate-v1.py`, `mut-*.json`, `mut-v2-*.json`, `mut-v3-*.json` — runner мутантов и наборы; `test_mutate_v3.*`, `recheck_tap.*`, `build_v3.py`, `applicability-v3.md`;
   - `v3-*-mutants.log` — кампания v3 и перепрогоны; `repro-31d7726/` и `repro-31d7726.log` — воспроизведение повторного ревью;
   - `repro-844d6e0.log`, `affected_v4.py` и `affected-v4.log`, `mut-v4-*.json`, `v4-*-mutants.log`, `redecide-v4/` и `redecide-v4.log`, `R9-*.log` — третье ревью;
+  - `repro-460ed10.log`, `affected-v5.log` (`affected_v4.py` с `OLD`/`NEW` из окружения), `mk_v5.py`, `mut-v5-targeted*.json`, `mut-v5-targeted*.results.jsonl`, `mut-v5-targeted*.tap/`, `v5-targeted*-mutants.log`, `R10-*.log`, `fix5-tsc.log` — четвёртое ревью;
   - `v2-*-mutants.log`, `*.results.jsonl`, `*.tap/` — результаты runner'а v2;
   - `repro-old/` и `repro-old-2db8f1c.log` — воспроизведение дефектов ревью на `2db8f1c`; `M4-repro-runner-v{1,2}.log`;
   - `fix-selftest-*.log` — self-test по ходу исправлений.
@@ -303,7 +331,7 @@
 
 **Decision Gate. Агент остановлен.** Дальше действуют только owner и Codex.
 
-1. Четвёртое независимое ревью Codex для HEAD с этим checkpoint (дельта к `844d6e0`: `git diff 844d6e0..HEAD`). Потом owner одобряет финальный SHA или возвращает замечания.
+1. Пятое независимое ревью Codex для HEAD с этим checkpoint (дельта к `460ed10`: `git diff 460ed10..HEAD`; production-код изменён только в `676f1e8`). Потом owner одобряет финальный SHA или возвращает замечания.
 2. После одобрения — слияние в `harness/phase0` (fast-forward) и регрессия после слияния.
 3. Шаг 7, после принятия R-TOKEN, выполняет owner вручную:
    - `npm run harness:isolated -- iso02alt <новый каталог> --model claude-sonnet-5-5 --effort high --owner-accepted-token-risk`;
@@ -323,7 +351,7 @@
 
 ### Обязательные одобрения owner'а
 
-1. **Decision Gate:** четвёртое ревью Codex и одобрение финального SHA `harness/iso02-alt` (TCB: `harness/**`, proxy, prereg) до шага 7, затем слияние в `harness/phase0`.
+1. **Decision Gate:** пятое ревью Codex и одобрение финального SHA `harness/iso02-alt` (TCB: `harness/**`, proxy, prereg) до шага 7, затем слияние в `harness/phase0`.
 2. **R-TOKEN** — принять до шага 7 (прогоны C вручную owner'ом; токен отзывается после серии). Явно принимается и остаточный риск: в сыром `isolated-run.jsonl` может остаться экранированная в JSON копия токена (backlog третьего ревью Codex).
 3. **Ручное ревью слоя C:** `PENDING_REVIEW` становится PASS только по записи owner'а после проверки семантического покрытия.
 4. **`security-canary.yml`** — удалить или исправить.
