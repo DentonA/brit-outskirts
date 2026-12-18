@@ -1089,6 +1089,29 @@ test("ISOALT-C-15 · HIGH-1 re-review: a token escaped in the raw log is restore
   } finally { onRun = () => {}; runLog = cleanLog(); }
 });
 
+test("ISOALT-C-17 · HIGH-1 re-review: a token escaped in the raw log reaches the audit summary (tool name, Bash command); isolated-run.audit.json is redacted and counted", () => {
+  // The escaped token comes back through JSON parsing into audit violations: the tool field of a call outside the
+  // allowlist and the detail of a Bash execution attempt. Kills v3 C #48 (audit file serialized without the secret).
+  const T = leakTokenOf();
+  const esc = "\\u" + T.charCodeAt(0).toString(16).padStart(4, "0") + T.slice(1);
+  const odd = `{"type":"assistant","message":{"model":"${M}","content":[{"type":"tool_use","name":"mcp__${esc}","input":{}},{"type":"tool_use","name":"Bash","input":{"command":"node /work/${esc}.js"}}]}}`;
+  inspectId = AGENT_IMAGE_ID; proxyLog = allowedProxyLog;
+  runLog = [init, altRead("/work/input/spec.md"), odd, result()].join("\n");
+  onRun = writesTests;
+  try {
+    const dir = join(root, "isoalt-c17");
+    const r = iso02alt(dir, M, "high");
+    const files = readdirSync(dir, { recursive: true }).map(String).filter((f) => statSync(join(dir, f)).isFile());
+    assert.deepEqual(files.filter((f) => readFileSync(join(dir, f), "utf8").includes(T)), [], "no artifact holds the token");
+    const s1 = r.sessions[0]!;
+    assert.equal(s1.tokenRedactions!.log, 0, "the raw text held no plain token");
+    assert.ok(s1.tokenRedactions!.derived!.audit > 0, "isolated-run.audit.json counts its redactions");
+    const auditFile = readFileSync(join(s1.session, "pkg", "isolated-run.audit.json"), "utf8");
+    assert.match(auditFile, /mcp__\[REDACTED:CLAUDE_CODE_OAUTH_TOKEN\]/, "the violation is kept, redacted");
+    assert.equal(r.verdict, "FAIL", "a call outside the allowlist is still a breach");
+  } finally { onRun = () => {}; runLog = cleanLog(); }
+});
+
 test("ISOALT-C-16 · HIGH-4 re-review: an INVALID attempt with an incomplete observation makes the series INCONCLUSIVE, not PENDING_REVIEW", () => {
   // Attempt 1: the model refuses (INVALID, repeated) AND docker logs fails (observation incomplete). Attempts 2-4
   // are clean. Before the fix the first attempt was dropped and the series reached PENDING_REVIEW.

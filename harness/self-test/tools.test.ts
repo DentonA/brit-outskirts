@@ -174,7 +174,7 @@ test("TOOLS-09 · HIGH-3 re-review: required fields and types of assistant event
     ["Bash with a non-string command", { model: M, content: [{ type: "tool_use", name: "Bash", input: { command: ["npm", "test"] } }] }, /Bash call without a command string/],
     ["content item without a type", { model: M, content: [{ text: "x" }] }, /content item is not an object with a type/],
     ["text item without text", { model: M, content: [{ type: "text" }] }, /text item without a text string/],
-    ["<synthetic> with a non-object item", { model: "<synthetic>", content: [null] }, /malformed line/],
+    ["<synthetic> with a non-object item", { model: "<synthetic>", content: [null] }, /<synthetic> event with non-text content/],
   ] as const) {
     const a = withMsg(message);
     assert.equal(a.ok, false, name); assert.equal(a.complete, false, name);

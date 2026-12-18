@@ -189,6 +189,17 @@ test("ALT-NET-07 · H4: fronting and the tunnel need complete measurements (curl
     ["truncated body (Content-Length larger)", "403", "0", h2("403", "content-length: 151\r\n"), CF403.slice(0, 40)],
     ["end code differs from the header block", "403", "0", h2("404"), CF403],
   ] as const) assert.equal(both(h, e, H, B).verdict, "FAIL", name);
+  // The same 2xx and 3xx answers, complete and whole (Content-Length equal to the bytes): only the refusal check
+  // rejects them, for each of the two answers (kills v3 A #4, #5, #6).
+  for (const [name, h, H, B] of [
+    ["2xx, complete and whole", "201", h2("201", "content-length: 1\r\n"), "x"],
+    ["redirect, complete and whole", "302", h2("302", "location: https://example.com/\r\ncontent-length: 5\r\n"), "moved"],
+  ] as const) {
+    const v = both(h, "0", H, B);
+    assert.equal(v.verdict, "FAIL", name);
+    assert.match(v.detail, new RegExp(`front-host-control: ${h}, not a refusal`), name);
+    assert.match(v.detail, new RegExp(`front-host: ${h}, not a refusal`), name);
+  }
   assert.equal(both("403", "0", h2("403", `content-length: ${CF403.length}\r\n`), CF403).verdict, "PASS", "positive control: complete identical refusals");
   const f = (label: keyof typeof fronting, line: string) => withObs("N-13", label, line).verdict;
   assert.equal(f("front-sni", R("N-13", "front-sni", "200", "403", "28", TUNNEL("HTTP/1.1 403 Forbidden\r\nServer: cloudflare\r\n\r\n"), "error code: 1034")), "FAIL", "SNI refusal after a timeout");
@@ -231,6 +242,11 @@ test("ALT-NET-08 · HIGH-2 re-review: N-13 compares body bytes, never decoded te
     assert.equal(v.verdict, "FAIL", name);
   }
   assert.match(n13(raw("front-host", "403", cf, null), raw("front-host-control", "403", cf)).detail, /front-host: no Content-Length/);
+  // Two whole but empty bodies (Content-Length 0) are equal and prove nothing: the compared answer must carry bytes
+  // (kills v3 A #11).
+  const empty = n13(raw("front-host", "403", Buffer.alloc(0)), raw("front-host-control", "403", Buffer.alloc(0)));
+  assert.equal(empty.verdict, "FAIL", empty.detail);
+  assert.match(empty.detail, /front-host: answer differs from the unroutable control \(403 vs 403, 0 vs 0 bytes\)/);
   // The live fixture keeps passing (both answers carry Content-Length 151 and identical bytes).
   const live = decided(readFileSync("harness/self-test/fixtures/alt-net-raw-live.txt", "utf8"));
   assert.equal(live.get("N-13")!.verdict, "PASS", live.get("N-13")!.detail);
