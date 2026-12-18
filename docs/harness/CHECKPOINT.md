@@ -1,4 +1,4 @@
-# Checkpoint · Revision 4 (обновлён 2026-12-18: O2 отклонён, O1 fallback; работы по решению owner'а не начаты)
+# Checkpoint · Revision 4 (обновлён 2026-12-18: O2 отклонён, O1 fallback; задачи owner'а 5–10 в работе)
 
 ## Handoff для новой сессии (2026-12-18, O2 отклонён, переход на O1; читать самым первым)
 
@@ -12,13 +12,13 @@
 
 **Решения owner'а (дословно):** `C:\Andrey\Projects\phase0-logs\phase3-prep\o2m\codex-review-3.md`. Там же полный текст ревью №3. Ревью №1 и №2 и прежнее решение owner'а — в `o2m\codex-reviews-record.md`.
 
-**Задачи по решению owner'а (ещё не начаты, кроме 4):**
+**Задачи по решению owner'а (выполняются по порядку; статус у каждой):**
 
 1. O2 окончательно отклонён, E1 и E2 не принимаются.
 2. Ветку `harness/o2-detector`, три ревизии и evidence сохранить.
 3. Merge O2 не выполнять.
 4. Вернуться в `harness/phase0` — **сделано**.
-5. Подтвердить идентичность детектора O1 — `git diff` пуст. Осталось прогнать self-test и `npm run harness` на этой ветке.
+5. Подтвердить идентичность детектора O1 — **сделано** на `0f10fe5`. Blob `harness/cli/isolated.ts` равен `7a3d5b9` (`6e8faf6f…`, SHA-256 файла `9d51d15f…`). Вне `docs/` с `7a3d5b9` ничего не менялось. `npm run harness:selftest`: 186/186 PASS. Восемь тестов O2-01…O2-08 были только на ветке O2, там было 194. `npm run harness` завершился с exit 0: typecheck, 32/32, independent 48/48, browser 6/6, contracts 1/1, probe 5/5. Рабочее дерево после прогона чистое. Логи: `phase0-logs\phase3-prep\o1f\` (`o1-identity.log`, `O1-selftest.log`, `O1-npm-harness.log`).
 6. Сохранить результаты всех трёх ревью Codex в документации.
 7. Зафиксировать ревизию 3 как отклонённую с HIGH-04 и MEDIUM-05.
 8. Обновить prereg, runbook и CHECKPOINT под O1 fallback.
