@@ -342,17 +342,41 @@ const KEYWORDS = new Set(["if", "then", "else", "elif", "do", "while", "until", 
 // violation (install, ci, explore, restart, flags before the command, …). Detective control, not prevention.
 const npmAllowed = (args: string[]) =>
   (args[0] === "run" || args[0] === "run-script") && args[1] === "typecheck" && (args.length === 2 || args[2] === "--");
-const npxAllowed = (args: string[]) => args[0] === "tsc";
+// O2 (owner decision D2, 2026-12-18): before tsc, npx may carry only --no-install / --no. Both forbid installing a
+// package, so they narrow what npx can do; every other flag (-y, --yes, -p, --package, …) stays a violation.
+const NPX_NO_INSTALL = new Set(["--no-install", "--no"]);
+const npxAllowed = (args: string[]) => { let k = 0; while (NPX_NO_INSTALL.has(args[k]!)) k++; return args[k] === "tsc"; };
+
+// O2: a shell redirection is not an argument of the command it follows ("npm run typecheck 2>&1 | tail" was flagged,
+// because "2>" became the third npm argument). Removed before the command is split, only as a whole word that starts
+// at the beginning or after whitespace: fd duplication (2>&1, >&2, 1>&-) and a redirection with a plain target (> f,
+// >> f, 2>/dev/null, < f). The target may not hold a quote, $ (parameter expansion can run a command: ${x@P},
+// ${a[x]}), backtick, backslash, bracket, < or >, may not start on the next line, and must end at a separator:
+// anything else is left in place and keeps counting as an argument (conservative), so no command substitution,
+// process substitution, expansion or quoted text is ever removed. Removing a redirection never removes a command word.
+const REDIRECT_START = String.raw`(^|\s)`;
+const REDIRECT_END = String.raw`(?=$|[\s;&|)])`;
+const FD_DUP = new RegExp(REDIRECT_START + String.raw`\d*>&(?:\d+|-)` + REDIRECT_END, "g");
+const FILE_REDIRECT = new RegExp(REDIRECT_START + String.raw`\d*(?:>>?|<)[ \t]*[^\s;&|()<>"'\x60$\\]+` + REDIRECT_END, "g");
+export function stripRedirections(command: string): string {
+  return command.replace(FD_DUP, "$1").replace(FILE_REDIRECT, "$1");
+}
+// A redirection word left in front of a command (e.g. a quoted target: >"o" node x) is skipped like an assignment,
+// so the command after it is still checked. An operator alone (> o node x) also skips its target word.
+const REDIRECT_OPERATOR = /^\d*(?:>>?|<|>&|&>>?)$/;
+const REDIRECT_WORD = /^\d*(?:>>?|<|>&|&>>?)/;
 
 /** Segments of a Bash command that would execute code or tests. Typecheck (tsc, npm run typecheck) is allowed. */
 export function executionAttempts(command: string): string[] {
   const hits: string[] = [];
-  for (const raw of command.split(/&&|\|\||[;|&\n]|\$\(|`|\(|\)/)) {
+  for (const raw of stripRedirections(command).split(/&&|\|\||[;|&\n]|\$\(|`|\(|\)/)) {
     const seg = raw.trim();
     const w = seg.split(/\s+/).filter(Boolean);
     let i = 0;
     for (;;) {
       if (i < w.length && (/^[A-Za-z_][A-Za-z0-9_]*=/.test(w[i]!) || KEYWORDS.has(w[i]!))) { i++; continue; }
+      if (i < w.length && REDIRECT_OPERATOR.test(w[i]!)) { i += 2; continue; }
+      if (i < w.length && REDIRECT_WORD.test(w[i]!)) { i++; continue; }
       if (i < w.length && WRAPPERS.has(w[i]!.split("/").pop()!)) { i++; while (i < w.length && (/^-/.test(w[i]!) || /^\d+[smhd]?$/.test(w[i]!))) i++; continue; }
       break;
     }
