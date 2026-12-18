@@ -1,13 +1,56 @@
-# Checkpoint · Revision 4 (обновлён 2026-12-18: подготовка Phase 3 B/C без токена выполнена, ждёт решений owner'а)
+# Checkpoint · Revision 4 (обновлён 2026-12-18: O2 в ветке harness/o2-detector ждёт ревью Codex; прогоны B/C не разрешены)
 
-## O2 и решения D1–D6 (2026-12-18, читать самым первым)
+## Handoff для новой сессии (2026-12-18, после O2; читать самым первым)
 
-- **Решения owner'а D1–D6** записаны в [runbook](phase3-bc-runbook.md), раздел 7: D1 HOLD (прогоны B/C не разрешены); D2 O2 одобрен к реализации; D3 процедура `tokscan` и запрет `audit`; D4 токен на replicate; D5 импорт по слотам с evidence; D6 стоп при невалидном replicate. Обоснование D6: H2 требует 3 парных replicate.
+**Где мы.** Revision 4, Phase 0 → подготовка Phase 3 (WEIGHT). ISO-02-ALT: PASS на проверенных каналах. Подготовка B/C без токена выполнена. Прогоны B/C **не разрешены** (D1 HOLD). O2 реализован в отдельной ветке и **ждёт ревью Codex**. Агент остановлен.
+
+**Ветки и SHA:**
+
+| Ветка | HEAD | Что |
+| --- | --- | --- |
+| `harness/phase0` | `7a3d5b9` | runbook с решениями D1–D6; код = одобренный `8492346` |
+| `harness/o2-detector` | этот коммит (родитель `c2ff1b9`) | O2: `80dc972` (код, тесты, prereg) + docs. Не слита |
+| `harness/iso02-alt` | `8492346` | сохранена |
+
+Worktree `C:\Andrey\Projects\brit-outskirts-phase0` стоит на **`harness/o2-detector`**. Обе ветки отправлены в GitHub.
+
+**Следующий шаг (по порядку):**
+
+1. Owner запускает ревью Codex по `harness/o2-detector`. Запрос: `C:\Andrey\Projects\phase0-logs\phase3-prep\codex-review-brief-o2.md` (ревью SHA `c2ff1b9`; этот handoff-коммит меняет только CHECKPOINT) и передаёт вердикт агенту.
+2. REQUEST_CHANGES: для каждой находки сначала контрпример на неизменённом коде, затем минимальное исправление и регрессионный тест, целевые мутанты (runner v3) и регрессия. Новый SHA снова на ревью. Scope не расширять.
+3. APPROVE: ждать **отдельного** одобрения слияния owner'ом. Только потом fast-forward `harness/phase0` → `harness/o2-detector`, регрессия после слияния, push.
+4. После слияния: пересобрать 12 пакетов P3 на одобренном SHA (новые имена), повторить `verify-pkgs.ts` и `package-scan`, digest обязан совпасть (B `f8e00a4e263a…`, C `9d7d6032fcd5…`). Старые `P3-WEIGHT-*` — в список уборки.
+5. Затем ждать решения D1 (разрешение B/C). Прогоны выполняет только owner по [runbook](phase3-bc-runbook.md), раздел 4.
+
+**Открытые решения owner'а:**
+
+- D1 (= 3a): прогоны B/C;
+- слияние O2 после ревью;
+- нужно ли чинить ранее существовавший пропуск `node>o x` (вне scope O2);
+- пункты 4–7 ниже: `security-canary.yml`, untracked-файл в holdout, уборка, прежние GH-спайки, cost cap, пороги.
+
+**Решения owner'а D1–D6** записаны в [runbook](phase3-bc-runbook.md), раздел 7: D1 HOLD (прогоны B/C не разрешены); D2 O2 одобрен к реализации; D3 процедура `tokscan` и запрет `audit`; D4 токен на replicate; D5 импорт по слотам с evidence; D6 стоп при невалидном replicate. Обоснование D6: H2 требует 3 парных replicate.
 - **O2 реализован** в ветке `harness/o2-detector` (от `harness/phase0` @ `7a3d5b9`), коммит `80dc972`. Код, тесты O2-01…08 и датированная запись в prereg. Проверки: мутанты 23/23, self-test 194/194, `tsc`, `check`, `npm run harness` — всё PASS. Подробности: runbook, раздел 2.
 - **Ревью Codex:** не проводилось. Запрос: `C:\Andrey\Projects\phase0-logs\phase3-prep\codex-review-brief-o2.md`. Ревью запускает owner.
 - **Не сливать** без APPROVE Codex и отдельного одобрения owner'а. `harness/phase0` остаётся на `7a3d5b9`.
 - **Пакеты P3** от O2 не зависят (digest тот же). Рекомендация — пересобрать их на одобренном SHA после слияния.
 - Агент остановлен. Настоящий токен не использовался, Phase 3 не запускалась.
+
+**Практические заметки для O2 и Phase 3:**
+
+- **Evidence вне Git:** `C:\Andrey\Projects\phase0-logs\phase3-prep\`:
+  - `verify-pkgs.ts` — сверка пакетов с prereg, параметр — список имён в цикле;
+  - `tokscan.mjs` — сканер токена без токена;
+  - `mk_o2.py`, `mut-o2*.json`, `o2*-mutants.log` — мутанты O2;
+  - `O2-*.log` — регрессия;
+  - `s3-*`, `escaped-token.*` — анализ;
+  - `package-scan*.log` — путь holdout заменён на `<holdout>`;
+  - `codex-review-brief-o2.md` — запрос на ревью.
+- **Runner мутантов v3:** `python ..\phase0-logs\iso02-alt\mutate.py <mutants.json> --timeout 240 <test files>` из worktree. С `prerun.test.ts` около 2 мин на мутанта, с `o2-detector` + `isolation` — секунды. Пока идёт кампания, исходники не трогать: при остановке `mutate-recovery.json` сохраняется, восстановление — `--recover`.
+- **Self-test** не может импортировать `fast-check` (HARNESS-ARCH-01). Правило не ослаблять.
+- **package-scan:** путь holdout передавать аргументом и не печатать. Он лежит рядом с worktree, искать через `test -d` без вывода.
+- **Режим `harness:isolated -- audit`** на пакетах P3 запрещён (D3).
+- **Пакеты** `..\.harness-ctx\P3-WEIGHT-*` неизменяемы, `out/` пуст. Не запускать в них ничего, кроме прогонов owner'а.
 
 ## Подготовка Phase 3 B/C (2026-12-18)
 
@@ -22,7 +65,7 @@ Owner разрешил **только подготовку** Phase 3 (WEIGHT). �
 
 **Агент остановлен до решения owner'а.** Пункты 4–7 ниже не трогались.
 
-## Handoff предыдущей сессии (2026-12-18, ISO-02-ALT)
+## Handoff ISO-02-ALT (2026-12-18, история)
 
 **Где мы.**
 
