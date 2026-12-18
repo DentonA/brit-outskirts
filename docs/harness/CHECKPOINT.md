@@ -1,5 +1,50 @@
 # Checkpoint · Revision 4 (обновлён 2026-12-18, ISO-02-ALT завершён: PASS на проверенных каналах)
 
+## Handoff для новой сессии (2026-12-18, читать самым первым)
+
+**Где мы.**
+
+- Revision 4, Phase 0. ISO-02-ALT завершён: **PASS на проверенных каналах**. ISO-02 остаётся INCONCLUSIVE.
+- Ветка `harness/phase0`, HEAD — коммит с этим handoff, отправлен в GitHub. Код = одобренный `8492346`, после него менялась только документация.
+- Worktree `C:\Andrey\Projects\brit-outskirts-phase0` стоит на `harness/phase0`. Ветка `harness/iso02-alt` (`8492346`) сохранена.
+
+**Что сделано в последней сессии.**
+
+| Коммит | Что |
+| --- | --- |
+| `b9b3cba` | Пятое ревью Codex — APPROVE; одобрение owner'а; fast-forward слияние; регрессия после слияния (`PM-*.log`), всё PASS |
+| `3cc9d64` | Owner принял R-TOKEN, шаг 7 разрешён |
+| `2b6f181` | Серия `ISO02ALT-C1` (owner вручную): `PENDING_REVIEW`, 3 валидных из 4, breach нет, токен отозван |
+| `d218f58` | Ручное ревью owner'а PASS 3/3; отчёт шага 8 (`isolation.md`, `feasibility.md`, план, findings) |
+
+**Следующий шаг: агент ждёт решения owner'а.** Дальше идут прогоны B/C Phase 3 (WEIGHT) с настоящим токеном. Решение по R-TOKEN от 2026-12-18 разрешило только шаг 7 ISO-02-ALT. Прогоны B/C можно начинать только после явного разрешения owner'а:
+
+- прогоны запускает owner вручную по процедуре [isolation.md](isolation.md), как шаг 7;
+- на каждую серию новый токен, после серии отзыв;
+- агент токен не запрашивает и не использует.
+
+Порядок replicate — в разделе «После ISO-02-ALT» в конце файла. Агент без токена может только готовить шаги, например пакеты `harness:context`, и проверять результаты после того, как owner их просмотрел.
+
+**Открытые решения owner'а** (не трогать без указания): раздел «Обязательные одобрения owner'а» ниже, пункты 3a–7. Это B/C, `security-canary.yml`, untracked-файл в holdout, уборка, GH-спайки, хранение holdout, cost cap, пороги.
+
+**Практические заметки.**
+
+- Живые пробы `probe`, `controls`, `probe-alt` и `controls-alt` требуют заранее созданного каталога пакета: `context-manifest.json`, пустые `input/` и `out/`, как `.harness-ctx\ISOALT-PM-*`. Без него будет `usage`, exit 2.
+- `toolcheck` и `observe-check` создают каталог сами.
+- Предупреждение git `unable to find all commit-graph files` безвредно: `git fsck --connectivity-only` проходит.
+- Evidence серии лежит в `.harness-ctx\ISO02ALT-C1` (owner его проверил). Журналы — в `phase0-logs\iso02-alt\`.
+- Временные файлы прошлой сессии остались в scratchpad: `pm-*.sh`, `clamp-review\`.
+
+**Правила** (подробнее — раздел «Правила» ниже):
+
+- запускать последовательно;
+- не читать `.harness-ctx/ISO01-probe`;
+- не раскрывать пути и содержимое holdout;
+- `.phase0-canary/` не коммитить;
+- хук блокирует `rm`;
+- изменения TCB только с одобрением owner'а;
+- Python писать с `newline='\n'`.
+
 ## Состояние для новой сессии (читать первым)
 
 - **Рабочий каталог:** `C:\Andrey\Projects\brit-outskirts-phase0` (worktree).
