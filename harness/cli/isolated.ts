@@ -895,7 +895,7 @@ export function parsedLogStrings(jsonl: string): string[] {
   const out: string[] = [];
   const walk = (v: unknown): void => {
     if (typeof v === "string") out.push(v);
-    else if (Array.isArray(v)) v.forEach(walk);
+    // Objects and arrays alike (array indices are pushed as keys too: harmless digits).
     else if (typeof v === "object" && v !== null) for (const [k, x] of Object.entries(v)) { out.push(k); walk(x); }
   };
   for (const line of jsonl.split(/\r?\n/)) { try { walk(JSON.parse(line)); } catch { /* not JSON: the raw bytes are searched as they are */ } }
