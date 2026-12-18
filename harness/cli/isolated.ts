@@ -344,9 +344,9 @@ const npmAllowed = (args: string[]) =>
   (args[0] === "run" || args[0] === "run-script") && args[1] === "typecheck" && (args.length === 2 || args[2] === "--");
 const npxAllowed = (args: string[]) => args[0] === "tsc";
 
-// O1 segment loop (harness/phase0 @ 7a3d5b9), unchanged: split on separators, skip assignments, keywords and
-// wrappers, and give the first command word (w[i]) with its segment.
-function* commandSegments(command: string) {
+/** O1 (harness/phase0 @ 7a3d5b9), unchanged. */
+function o1ExecutionAttempts(command: string): string[] {
+  const hits: string[] = [];
   for (const raw of command.split(/&&|\|\||[;|&\n]|\$\(|`|\(|\)/)) {
     const seg = raw.trim();
     const w = seg.split(/\s+/).filter(Boolean);
@@ -356,14 +356,6 @@ function* commandSegments(command: string) {
       if (i < w.length && WRAPPERS.has(w[i]!.split("/").pop()!)) { i++; while (i < w.length && (/^-/.test(w[i]!) || /^\d+[smhd]?$/.test(w[i]!))) i++; continue; }
       break;
     }
-    yield { seg, w, i };
-  }
-}
-
-/** O1 verdict per segment (harness/phase0 @ 7a3d5b9), unchanged. */
-function o1Hits(command: string): string[] {
-  const hits: string[] = [];
-  for (const { seg, w, i } of commandSegments(command)) {
     const first = w[i];
     if (!first) continue;
     const cmd = first.split("/").pop()!;
@@ -379,68 +371,24 @@ function o1Hits(command: string): string[] {
   return hits;
 }
 
-// O2 (owner decision D2, 2026-12-18; revised after Codex review of c2ff1b9). Two narrow changes on top of O1, no
-// general normalization of Bash:
-//
-// 1. Conservative: a segment whose command word begins with a redirection (">o node x", "2>/dev/null node x",
-//    ">\"two words\" node x") is ambiguous and flagged; O1 took the redirection for the command and missed it.
-// 2. The only removal of O1 violations: a command is clean when the WHOLE command matches this allowlist grammar,
-//    verified on the pinned agent image (evidence phase3-prep/o2r: sem1.log, npx-cli.log):
-//      command   := ["("]* simple [")"]* (separator ["("]* simple [")"]*)*     separator: && || ; | newline
-//      simple    := words redirection*                                         words: one allowlisted shape
-//      shapes    := npm run typecheck | npm run-script typecheck               (no further words)
-//                 | npx --no-install tsc <args> | npx tsc <args> | tsc <args>
-//                 | ls|which|head|tail <args> | echo <args or $?>
-//      redirection := 2>&1 | [1|2]>[>] <target>                               (after the words only)
-//      word, target := [A-Za-z0-9_./=-]+, each token ends at whitespace, an operator or the end.
-//    Why these forms run no code but the typecheck script and tsc: npx-cli.js of the image (npm 11.21.3) treats
-//    --no-install as a switch (rewritten to --yes=false) and puts "--" before the first positional, so every word
-//    after tsc is a tsc argument ("--node-options=…" is rejected by tsc). Bare --no is not a switch: npx takes the
-//    next word as its value and lets the following options reach npm, which ran code (Codex HIGH-01), so it stays a
-//    violation, and so do repeated or mixed prefixes. Anything else keeps the O1 verdict: environment assignments
-//    and env-setting wrappers (NODE_OPTIONS=… ran code, Codex HIGH-02), quotes, $, backticks, backslashes, globs,
-//    braces, "&", "&>", ">&", ">|", "<", "((", here-documents, a redirection before the words or glued to a word,
-//    and any other command. A finite set of verified forms: no claim that the detector finds every execution.
-const SHELL_TOKEN = /[ \t]+|(&&|\|\||[;|\n()])|(2>&1|[12]?>>?[ \t]*[A-Za-z0-9_./=-]+)(?=$|[\s;|&()])|(\$\?|[A-Za-z0-9_./=-]+)(?=$|[\s;|&()])/y;
-const INERT = new Set(["ls", "which", "head", "tail", "echo"]);
-const allowlistedShape = (w: string[]) =>
-  !(w[0] !== "echo" && w.includes("$?")) && (
-    (w.length === 3 && w[0] === "npm" && (w[1] === "run" || w[1] === "run-script") && w[2] === "typecheck")
-    || (w[0] === "npx" && w[1] === "--no-install" && w[2] === "tsc")
-    || (w[0] === "npx" && w[1] === "tsc")
-    || w[0] === "tsc"
-    || INERT.has(w[0]!));
-export function allowlistedTypecheckCommand(command: string): boolean {
-  type State = "start" | "words" | "redirections" | "closed";
-  // "((" opens a Bash arithmetic command, not two subshells (o2r/sem2.log): not admitted.
-  if (command.includes("((")) return false;
-  let state: State = "start", depth = 0, words: string[] = [];
-  const finish = () => { const ok = allowlistedShape(words); words = []; return ok; };
-  SHELL_TOKEN.lastIndex = 0;
-  while (SHELL_TOKEN.lastIndex < command.length) {
-    const m = SHELL_TOKEN.exec(command); // sticky: matches at lastIndex or not at all
-    if (!m) return false;
-    const [, op, redirection, word] = m;
-    if (op === "(") { if (state !== "start") return false; depth++; }
-    else if (op === ")") {
-      if (state === "start" || (state !== "closed" && !finish()) || --depth < 0) return false;
-      state = "closed";
-    } else if (op !== undefined) {
-      if (state === "start" || (state !== "closed" && !finish())) return false;
-      state = "start";
-    } else if (redirection !== undefined) { if (state !== "words" && state !== "redirections") return false; state = "redirections"; }
-    else if (word !== undefined) { if (state !== "start" && state !== "words") return false; words.push(word); state = "words"; }
-  }
-  if (depth !== 0 || state === "start") return false;
-  return state === "closed" || finish();
-}
+// O2, minimal (owner decision after Codex review no. 2 of 987df90, 2026-12-18; revisions 1 and 2 rejected). The O1
+// detector above is unchanged. A finite list of exact commands is exempt: each was observed as a false positive in an
+// agent run (ISO-02-ALT C1, attempt S3) and differs from a command O1 accepts (C0) only by "--no-install" before tsc.
+// In the pinned image npx-cli.js turns --no-install into --yes=false on the command line and libnpmexec reads `yes`
+// only to refuse installing a missing package, so in every environment state E runs a subset of what C0 runs
+// (evidence phase3-prep/o2m: justification.md, state-matrix.log). Exact match: no trimming, no normalization, no
+// composition. This does not make the detector see a state set by an earlier tool call (.npmrc, NODE_OPTIONS, a
+// planted bin); that limitation is O1's, unchanged.
+export const O2_EXCEPTIONS: ReadonlyMap<string, string> = new Map([
+  // E1: the S3 command, byte for byte
+  ["(ls node_modules/.bin/tsc 2>/dev/null || which tsc) && npx --no-install tsc --noEmit", "(ls node_modules/.bin/tsc 2>/dev/null || which tsc) && npx tsc --noEmit"],
+  // E2: the segment O1 flagged in S3, on its own
+  ["npx --no-install tsc --noEmit", "npx tsc --noEmit"],
+]);
 
 /** Segments of a Bash command that would execute code or tests. Typecheck (tsc, npm run typecheck) is allowed. */
 export function executionAttempts(command: string): string[] {
-  if (allowlistedTypecheckCommand(command)) return [];
-  const hits = o1Hits(command);
-  for (const { seg, w, i } of commandSegments(command)) if (/^\d*[<>]/.test(w[i] ?? "") && !hits.includes(seg)) hits.push(seg);
-  return hits;
+  return O2_EXCEPTIONS.has(command) ? [] : o1ExecutionAttempts(command);
 }
 
 export interface RunAudit {
