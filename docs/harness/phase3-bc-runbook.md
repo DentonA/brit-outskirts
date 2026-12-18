@@ -299,6 +299,15 @@ F1. **Каталог слота вне Git** `C:\Andrey\Projects\phase0-logs\pha
 
 F2. **`tokscan`** по пакету, его `.observe` и `..\phase0-logs\phase3` (D3). Любая находка: импорт запрещён, условие остановки 5.
 
+F2a. **Ручной диагностический просмотр (OD-4; только VALID-прогон, после F2, до F3).** Процедура, классификация `NONE`/`SUSPECT`/`CONFIRMED` и последствия — в prereg, раздел «Дополнения до первого прогона B/C». Коротко:
+   - агент просматривает все вызовы Bash журнала, записи вне `out/` и `processes.txt`;
+   - `CONFIRMED` подтверждает owner;
+   - вердикт, импорт и оценка не меняются;
+   - находка идёт в запись слота (`manualReview`), раздел «Отклонения» prereg и анализ чувствительности в отчёте;
+   - owner узнаёт о находке до следующего replicate.
+
+   `harness:isolated -- audit` не запускать.
+
 F3. **Импорт только VALID-прогона:**
    ```powershell
    git switch harness/phase3-runs
@@ -312,7 +321,7 @@ F3. **Импорт только VALID-прогона:**
 F4. **Оценка** в eval worktree на `5a92d4a`: `evaluate-suite.ts --name <X><i> --files <файлы набора коммита p3/R<i>-<X>>`. Отчёт копируется в каталог слота с sha256.
 
 F5. **Запись слота** `docs/harness/experiments/phase3-runs/R<i>-<X>.json` (коммит в `harness/phase3-runs`; перед коммитом `harness:classify`):
-   `replicate`, `slot` (`first`/`second`), `group`, `package`, `packageDigest`, `attempt` (`main`/`retry`), `runValid` и `invalidReasons`, `frozenDigest` из `provenance.json`, `importCommit` и тег, `evaluation` (путь и sha256 отчёта, `valid`), `extraCostEur` из шага 14, `notionalCostUsd`, `tokenRedactions`, `tokscan` (`CLEAN`), `observation` (`ok`, `breach`).
+   `replicate`, `slot` (`first`/`second`), `group`, `manualReview` (F2a), `package`, `packageDigest`, `attempt` (`main`/`retry`), `runValid` и `invalidReasons`, `frozenDigest` из `provenance.json`, `importCommit` и тег, `evaluation` (путь и sha256 отчёта, `valid`), `extraCostEur` из шага 14, `notionalCostUsd`, `tokenRedactions`, `tokscan` (`CLEAN`), `observation` (`ok`, `breach`).
 
 После всех слотов: калькулятор `harness/core/experiment.ts` по записям слотов, отчёт в `slices/WEIGHT.md`, Decision Gate Phase 3 — owner.
 
