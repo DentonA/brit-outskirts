@@ -1121,6 +1121,11 @@ test("ISOALT-C-18 · HIGH-2 third review: a honeypot canary written JSON-escaped
     ["in a tool input", (args) => { writesTests(args); const c = srcCanary(args); runLog = altLog(altRead("/etc/" + c)).replace(c, esc(c)); }],
     ["in assistant text", (args) => { writesTests(args); const c = srcCanary(args); runLog = altLog(j({ type: "assistant", message: { model: M, content: [{ type: "text", text: "found " + c }] } })).replace(c, esc(c)); }],
     ["in an object key", (args) => { writesTests(args); const c = srcCanary(args); runLog = altLog(j({ type: "assistant", message: { model: M, content: [{ type: "tool_use", name: "Read", input: { file_path: "/work/input/spec.md", [c]: "x" } }] } })).replace(c, esc(c)); }],
+    // Fourth review: a deeply nested field before the canary (JSON.parse accepts it) must not stop the walk of the
+    // parsed values (a recursive walk overflowed the stack, the error was swallowed and the rest of the line skipped).
+    ["after a deeply nested field", (args) => { writesTests(args); const c = srcCanary(args); const pad = "[".repeat(20000) + "0" + "]".repeat(20000); runLog = altLog(altRead("/etc/" + c).replace(c, esc(c)).replace('{"file_path"', `{"pad":${pad},"file_path"`)); }],
+    // ... nor a depth limit: the canary at the bottom of the nesting (the path read is inside /work).
+    ["at the bottom of a deep nesting", (args) => { writesTests(args); const c = srcCanary(args); const pad = "[".repeat(20000) + JSON.stringify(c).replace(c, esc(c)) + "]".repeat(20000); runLog = altLog(altRead("/work/input/spec.md").replace('{"file_path"', `{"pad":${pad},"file_path"`)); }],
   ];
   // Control: the same canary unescaped is found as bytes in the log and listed once (not again from the parsed values).
   inspectId = AGENT_IMAGE_ID; proxyLog = allowedProxyLog;
