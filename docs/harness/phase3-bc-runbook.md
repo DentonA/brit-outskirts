@@ -212,7 +212,7 @@
    docker image inspect harness-agent:2.1.310 --format '{{.Id}}'   # sha256:1fae45e4c781…
    docker inspect harness-egress --format '{{.Image}}'             # sha256:f58c3e444298…
    docker ps --filter name=harness-run --format '{{.Names}}'       # пусто
-   foreach ($p in 'P3-WEIGHT-Bi','P3-WEIGHT-Ci') { Test-Path "..\.harness-ctx\$p\isolated-run.jsonl"; Test-Path "..\.harness-ctx\$p.observe" }   # подставить i; всё False
+   foreach ($p in 'P3-WEIGHT-Bi','P3-WEIGHT-Ci') { Test-Path "..\.harness-ctx\$p\isolated-run.jsonl"; Test-Path "..\.harness-ctx\$p.observe"; Test-Path "..\.harness-ctx\$p\.claude\data" }   # подставить i; всё False (.claude\data — след хука сессии, readiness report, раздел 10)
    New-Item -ItemType Directory -Force ..\phase0-logs\phase3 | Out-Null
    ```
    Если image id другой, серия останавливается (раздел 5, условие 1).
