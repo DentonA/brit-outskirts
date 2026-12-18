@@ -20,6 +20,8 @@
 
 Повторный пакет собран заранее: каталог прогона используется один раз (`<пакет>.observe` не перезаписывается), и owner не собирает пакет посреди серии.
 
+**[2026-12-18, OD-3 и OD-7: пакеты `P3-WEIGHT-*` — подготовительные, для прогонов не используются. После одобрения окончательного SHA все 12 пакетов пересобираются в checkout генерации на этом SHA под именами `P3A-<sha8>-WEIGHT-<X><i>[-R]`, с проверкой `sourceCommit` каждого пакета; соответствие имён — `phase0-logs\phase3\package-map.json` (раздел 4, prereg «Протокол повторов…», п. 1).]**
+
 ### 1.2 Соответствие prereg и протоколу изоляции
 
 Проверено на всех 12 пакетах, результат PASS. Evidence вне Git: `C:\Andrey\Projects\phase0-logs\phase3-prep\` (`verify-pkgs-12.log`, `package-scan.log`, `package-scan-R.log`).
@@ -41,7 +43,7 @@
 
 **Пересборка после O2 (история; O2 отклонён, под O1 см. раздел 2a и [readiness report](phase3-readiness-o1.md)).** O2 меняет `harness/cli/isolated.ts`, self-test (`o2-detector.test.ts`, с редакции 2 ещё `o1-reference.ts`) и prereg. Ни один из этих файлов не входит в пакет и не участвует в его сборке: входы, `context.ts`, guard, `package-lock.json`, `harness.yaml` и промпты не менялись. Поэтому digest и содержимое пакетов от O2 не зависят, и пересборка для digest не нужна.
 
-Рекомендация: после одобренного слияния пересобрать пакеты на одобренном SHA, чтобы `sourceCommit` буквально соответствовал строке prereg «на одобренном SHA». Сверка `verify-pkgs.ts` и `package-scan` повторяется; digest обязан совпасть, иначе стоп. Старые пакеты `P3-WEIGHT-*` тогда переходят в список уборки.
+**[Заменено 2026-12-18 решениями OD-3 и OD-7: пересборка — после одобрения SHA, без слияния; см. примечание в разделе 1.1.]** Рекомендация: после одобренного слияния пересобрать пакеты на одобренном SHA, чтобы `sourceCommit` буквально соответствовал строке prereg «на одобренном SHA». Сверка `verify-pkgs.ts` и `package-scan` повторяется; digest обязан совпасть, иначе стоп. Старые пакеты `P3-WEIGHT-*` тогда переходят в список уборки.
 
 **[Решено 2026-12-18, OD-6: файл — hook log, вынесен из holdout без коммита; `package-scan` повторён, PASS, эталоны holdout — 32 файла.]** **Уже известно:** скан снова видит в holdout один неигнорируемый untracked-файл (пункт 5 CHECKPOINT, решение owner'а). Скан учитывает его в эталонах.
 
@@ -200,6 +202,8 @@
 
 Ниже шаги для replicate *i*. Первая группа — X, вторая — Y: для R1 и R3 это B, затем C; для R2 — C, затем B. Промпт группы: B — `WEIGHT-B.txt`, C — `WEIGHT-C.txt`.
 
+**Provenance (OD-7; prereg, «Протокол повторов, provenance и чтение статусов», п. 1).** Генерация идёт только в checkout генерации: `C:\Andrey\Projects\brit-outskirts-phase0`, detached на одобренном SHA. Пакеты — `P3A-<sha8>-WEIGHT-<X><i>` (попытка `main`) и `P3A-<sha8>-WEIGHT-<X><i>-R` (попытка `retry`), где `<sha8>` — первые 8 знаков одобренного SHA. Точные пути берутся из `..\phase0-logs\phase3\package-map.json`, документы в Git под новые имена не переписываются. Решения owner'а и журнал серии ведутся в `..\phase0-logs\phase3\`, импорт и записи слотов — в отдельном worktree `C:\Andrey\Projects\brit-phase3-runs` (раздел F). В checkout генерации не коммитят. *(Добавлено 2026-12-18 по OD-7. Пакеты `P3-WEIGHT-*` в примерах ниже заменены шаблоном.)*
+
 ### A. Подготовка (до токена)
 
 1. В настройках аккаунта Anthropic проверить, что платный extra usage **отключён**. Записать текущую сумму доп. расходов за период: это база для шага E2.
@@ -207,15 +211,22 @@
 3. Открыть **отдельное** окно PowerShell (Windows Terminal), не терминал VS Code:
    ```powershell
    cd C:\Andrey\Projects\brit-outskirts-phase0
-   git log -1 --format=%H          # SHA, одобренный owner'ом для B/C
-   git status --short              # только ?? .phase0-canary/
+   $sha = '<одобренный SHA, 40 знаков>'
+   git rev-parse HEAD              # = $sha (checkout генерации, detached)
+   git status --porcelain          # только ?? .phase0-canary/
    docker image inspect harness-agent:2.1.310 --format '{{.Id}}'   # sha256:1fae45e4c781…
    docker inspect harness-egress --format '{{.Image}}'             # sha256:f58c3e444298…
    docker ps --filter name=harness-run --format '{{.Names}}'       # пусто
-   foreach ($p in 'P3-WEIGHT-Bi','P3-WEIGHT-Ci') { Test-Path "..\.harness-ctx\$p\isolated-run.jsonl"; Test-Path "..\.harness-ctx\$p.observe"; Test-Path "..\.harness-ctx\$p\.claude\data" }   # подставить i; всё False (.claude\data — след хука сессии, readiness report, раздел 10)
+   $map = Get-Content ..\phase0-logs\phase3\package-map.json -Raw | ConvertFrom-Json
+   $map.approvedSha -eq $sha                                       # True
+   foreach ($e in $map.packages | Where-Object replicate -eq <i>) {   # все 4 пакета replicate: B, C, main и retry
+     $m = Get-Content "$($e.path)\context-manifest.json" -Raw | ConvertFrom-Json
+     [pscustomobject]@{ pkg = $e.path; sourceCommit = ($m.sourceCommit -eq $sha); digest = ($m.packageDigest -eq $e.packageDigest)
+       jsonl = (Test-Path "$($e.path)\isolated-run.jsonl"); observe = (Test-Path "$($e.path).observe"); claudeData = (Test-Path "$($e.path)\.claude\data") }
+   }   # sourceCommit и digest True; jsonl, observe, claudeData False. Для пакета уже использованной попытки этого replicate (поздний повтор, раздел G) jsonl и observe True
    New-Item -ItemType Directory -Force ..\phase0-logs\phase3 | Out-Null
    ```
-   Если image id другой, серия останавливается (раздел 5, условие 1).
+   Если image id другой, серия останавливается (раздел 5, условие 1). Если HEAD, `sourceCommit` или digest не совпадают, если в неиспользованном пакете есть `isolated-run.jsonl`, `.observe` или `.claude\data` (след хука сессии, readiness report, раздел 10) — стоп до решения owner'а. *(Исправлено 2026-12-18 по OD-7: раньше проверялись только два основных пакета и не проверялся `sourceCommit`.)*
 
 ### B. Токен (D4: один токен на один replicate)
 
@@ -232,18 +243,18 @@
 
 ### C. Прогоны (не прерывать: прерывание оставляет файлы пакета неочищенными)
 
-6. Первая группа X (пример для B, replicate 1):
+6. Первая группа X (пример для B, replicate 1, попытка `main`):
    ```powershell
-   npm run harness:isolated -- agent ..\.harness-ctx\P3-WEIGHT-B1 --owner-accepted-token-risk --prompt-file docs\harness\experiments\prompts\WEIGHT-B.txt --model claude-sonnet-5-5 --effort high --max-minutes 30 | Tee-Object ..\phase0-logs\phase3\R1-B.json
+   npm run harness:isolated -- agent ..\.harness-ctx\P3A-<sha8>-WEIGHT-B1 --owner-accepted-token-risk --prompt-file docs\harness\experiments\prompts\WEIGHT-B.txt --model claude-sonnet-5-5 --effort high --max-minutes 30 | Tee-Object ..\phase0-logs\phase3\R1-B-main.json
    ```
    До 30 минут. Exit 0 — прогон VALID, exit 1 — INVALID (`invalidReasons` в выводе). Вывод проходит redaction.
    Если команда отказала до старта модели (условия prereg, образ, токен), прогоном это не считается: исправить причину и повторить ту же команду.
-7. **Только если X INVALID:** один повтор X сразу, в том же окне и с тем же токеном, на пакете `P3-WEIGHT-X<i>-R`, вывод в `R<i>-X-R.json`. Если повтор тоже INVALID, replicate невалиден: см. раздел 5, условие 3.
+7. **Только если X INVALID:** один повтор X сразу, в том же окне и с тем же токеном, на пакете `P3A-<sha8>-WEIGHT-X<i>-R`, вывод в `R<i>-X-retry.json`. Если повтор тоже INVALID, слот исчерпан, replicate невалиден: Y не запускается, сразу шаги 9–12, раздел 5, условие 3. INVALID, обнаруженный позже, на импорте или оценке, — раздел G.
 8. Вторая группа Y (пример для C, replicate 1):
    ```powershell
-   npm run harness:isolated -- agent ..\.harness-ctx\P3-WEIGHT-C1 --owner-accepted-token-risk --prompt-file docs\harness\experiments\prompts\WEIGHT-C.txt --model claude-sonnet-5-5 --effort high --max-minutes 30 | Tee-Object ..\phase0-logs\phase3\R1-C.json
+   npm run harness:isolated -- agent ..\.harness-ctx\P3A-<sha8>-WEIGHT-C1 --owner-accepted-token-risk --prompt-file docs\harness\experiments\prompts\WEIGHT-C.txt --model claude-sonnet-5-5 --effort high --max-minutes 30 | Tee-Object ..\phase0-logs\phase3\R1-C-main.json
    ```
-   При INVALID — один повтор на `P3-WEIGHT-Y<i>-R`, как в шаге 7.
+   При INVALID — один повтор на `P3A-<sha8>-WEIGHT-Y<i>-R`, как в шаге 7.
 9. Убрать токен и закрыть окно:
    ```powershell
    Remove-Item Env:CLAUDE_CODE_OAUTH_TOKEN; Remove-Variable s; cls; exit
@@ -254,7 +265,7 @@
 10. Счётчики redaction и наблюдение — для каждого использованного пакета `$p`:
     ```powershell
     cd C:\Andrey\Projects\brit-outskirts-phase0
-    $p = '..\.harness-ctx\P3-WEIGHT-B1'
+    $p = '..\.harness-ctx\P3A-<sha8>-WEIGHT-B1'
     (Get-Content "$p\isolated-run.audit.json" -Raw | ConvertFrom-Json) | Select-Object valid, invalidReasons, tokenRedactions | ConvertTo-Json -Depth 5
     (Get-Content "$p.observe\observation.json" -Raw | ConvertFrom-Json) | ForEach-Object { [pscustomobject]@{ ok = $_.ok; breach = $_.proxy.breach; forbidden = $_.proxy.forbidden; problems = $_.problems } } | ConvertTo-Json -Depth 5
     (Get-Content "$p\isolated-run.json" -Raw | ConvertFrom-Json) | Select-Object num_turns, total_cost_usd, duration_ms | ConvertTo-Json
@@ -263,7 +274,7 @@
 11. Поиск токена, всегда:
     ```powershell
     Get-ChildItem -Recurse -File C:\Andrey\Projects\.harness-ctx, C:\Andrey\Projects\phase0-logs | Select-String -Pattern 'sk-ant-(?!synthetic-)' | Select-Object -Unique Path
-    node ..\phase0-logs\phase3-prep\tokscan.mjs ..\.harness-ctx\P3-WEIGHT-B1 ..\.harness-ctx\P3-WEIGHT-B1.observe ..\.harness-ctx\P3-WEIGHT-C1 ..\.harness-ctx\P3-WEIGHT-C1.observe ..\phase0-logs\phase3
+    node ..\phase0-logs\phase3-prep\tokscan.mjs ..\.harness-ctx\P3A-<sha8>-WEIGHT-B1 ..\.harness-ctx\P3A-<sha8>-WEIGHT-B1.observe ..\.harness-ctx\P3A-<sha8>-WEIGHT-C1 ..\.harness-ctx\P3A-<sha8>-WEIGHT-C1.observe ..\phase0-logs\phase3
     ```
     В `tokscan` добавить пакеты `-R` и их `.observe`, если повторы были. Ожидается пустой вывод `Select-String` и `"verdict": "CLEAN"`. При находке — раздел 5, условие 5.
     **Не запускать** `npm run harness:isolated -- audit` на пакетах P3: этот режим печатает восстановленные значения без redaction (раздел 3).
@@ -272,7 +283,7 @@
 ### E. Запись и передача агенту
 
 13. Сохранить JSON-выводы шагов 6–8 (уже в `..\phase0-logs\phase3\`).
-14. Проверить в аккаунте доп. расходы за день. Ожидается €0 сверх базы шага 1. Записать точное число: без него стоимость replicate будет UNKNOWN, и калькулятор поставит H1 UNVERIFIED.
+14. Проверить в аккаунте доп. расходы за день. Ожидается €0 сверх базы шага 1. Записать точное число: без него стоимость replicate будет UNKNOWN. *(Исправлено 2026-12-18 по OD-7:)* UNKNOWN даёт H1 UNVERIFIED, только если нет причин NOT_MET; вместе с невыполненным порогом или невалидным прогоном итог NOT_MET (prereg, «Протокол повторов…», п. 3). При позднем повторе (раздел G) стоимость replicate — сумма по всем сериям токена.
 15. Передать агенту только:
     - имена пакетов и exit code каждого прогона;
     - `valid` и `invalidReasons`;
@@ -284,22 +295,35 @@
 
     Пакеты P3 агент читает только после этого.
 
-Следующий replicate — в другой день или после отзыва, с новым токеном, с шага 1.
+Следующий replicate — с новым токеном, с шага 1, только после F1–F5 всех попыток этого replicate, когда повтор больше не ожидается. Другой день prereg не требует. Рекомендация: начинать replicate так, чтобы передача и F1–F4 закончились в тот же день, иначе поздний повтор (раздел G) станет невозможен. *(Исправлено 2026-12-18 по OD-7: раньше «в другой день или после отзыва»; readiness требовал другой день. Приведено к prereg.)*
 
 ### F. Импорт и оценка по слотам (D5; агент, без токена, после передачи по шагу 15)
 
-Ветка `harness/phase3-runs` от одобренного `harness/phase0`. Слот — пара (replicate *i*, группа X); засчитывается прогон слота: основной или повтор `-R`. Слоты обрабатываются строго по одному, в порядке прогонов. `tests/independent/WEIGHT` в каждый момент содержит только набор текущего слота, но evidence предыдущих слотов сохраняется в трёх независимых местах: каталог слота вне Git, коммит с тегом и запись слота в Git.
+Ветка `harness/phase3-runs` в **отдельном worktree** `C:\Andrey\Projects\brit-phase3-runs`, созданном от одобренного SHA (один раз, до первой попытки, без токена):
 
-Для каждого слота `R<i>-<X>`:
+```powershell
+cd C:\Andrey\Projects\brit-outskirts-phase0
+git worktree add ..\brit-phase3-runs -b harness/phase3-runs <одобренный SHA>
+cd ..\brit-phase3-runs; npm ci
+```
 
-F1. **Каталог слота вне Git** `C:\Andrey\Projects\phase0-logs\phase3\slots\R<i>-<X>\` (только дописывается, не перезаписывается):
+Checkout генерации при импорте не переключается. *(Исправлено 2026-12-18 по OD-7: раньше `git switch harness/phase3-runs` в том же worktree.)*
+
+Слот — пара (replicate *i*, группа X). Попытки слота — `R<i>-<X>-main` и `R<i>-<X>-retry`, правила — prereg, «Протокол повторов, provenance и чтение статусов», п. 2. Попытки обрабатываются строго по одной, в порядке генерации. `tests/independent/WEIGHT` в каждый момент содержит только набор текущей попытки, но evidence предыдущих попыток сохраняется в трёх независимых местах: каталог попытки вне Git, коммит с тегом и запись слота в Git.
+
+Для каждой запущенной попытки `R<i>-<X>-<attempt>` (`<attempt>` — `main` или `retry`):
+
+F1. **Каталог попытки вне Git** `C:\Andrey\Projects\phase0-logs\phase3\slots\R<i>-<X>\<attempt>\` (только дописывается, не перезаписывается):
    - копия `out/` пакета как есть (исходный набор тестов) и `sha256sums.txt` по каждому файлу;
    - копии `context-manifest.json`, `isolated-run.audit.json`, `isolated-run.json` и `observation.json` (сырой журнал не копируется, он остаётся в пакете);
-   - JSON-вывод прогона из шага 6–8.
+   - JSON-вывод команды из шагов 6–8 (`R<i>-<X>-<attempt>.json`);
+   - `attempt.json`: стадия и причины INVALID, ручной просмотр (F2a), время каждого шага.
+
+   INVALID на стадии генерации: F1 и F5, без F2a–F4.
 
 F2. **`tokscan`** по пакету, его `.observe` и `..\phase0-logs\phase3` (D3). Любая находка: импорт запрещён, условие остановки 5.
 
-F2a. **Ручной диагностический просмотр (OD-4; только VALID-прогон, после F2, до F3).** Процедура, классификация `NONE`/`SUSPECT`/`CONFIRMED` и последствия — в prereg, раздел «Дополнения до первого прогона B/C». Коротко:
+F2a. **Ручной диагностический просмотр (OD-4; только VALID-прогон, после F2, до F3).** Процедура, классификация `NONE`/`SUSPECT`/`CONFIRMED` и последствия — в prereg, раздел «Дополнения до первого прогона B/C». **Категория, evidence и время записываются в `attempt.json` до F4.** Если подтверждение owner'а откладывается, первоначальная оценка не меняется, а позже дописываются время решения owner'а и время, когда owner узнал результат оценки попытки (OD-7). Коротко:
    - агент просматривает все вызовы Bash журнала, записи вне `out/` и `processes.txt`;
    - `CONFIRMED` подтверждает owner;
    - вердикт, импорт и оценка не меняются;
@@ -308,22 +332,43 @@ F2a. **Ручной диагностический просмотр (OD-4; то�
 
    `harness:isolated -- audit` не запускать.
 
-F3. **Импорт только VALID-прогона:**
+F3. **Импорт только VALID-прогона** (в worktree `brit-phase3-runs`):
    ```powershell
-   git switch harness/phase3-runs
-   if (Test-Path tests\independent\WEIGHT) { git rm -r -q tests/independent/WEIGHT }   # без устаревших файлов прошлого слота
-   npm run harness:import -- ..\.harness-ctx\P3-WEIGHT-<X><i>[-R]
+   cd C:\Andrey\Projects\brit-phase3-runs
+   if (Test-Path tests\independent\WEIGHT) { git rm -r -q tests/independent/WEIGHT }   # без устаревших файлов прошлой попытки
+   npm run harness:import -- ..\.harness-ctx\P3A-<sha8>-WEIGHT-<X><i>[-R]
    npm run harness:classify   # меняется только tests/independent/WEIGHT/**
-   git add tests/independent/WEIGHT; git commit -m "phase3: import R<i>-<X>"; git tag p3/R<i>-<X>; git push origin harness/phase3-runs p3/R<i>-<X>
+   git add tests/independent/WEIGHT; git commit -m "phase3: import R<i>-<X>-<attempt>"; git tag p3/R<i>-<X>-<attempt>; git push origin harness/phase3-runs p3/R<i>-<X>-<attempt>
    ```
-   Импорт без `--replace`: каталог удалён заранее, поэтому в наборе нет файлов прошлого слота. Импорт сам перепроверяет запись прогона и не импортирует INVALID. INVALID-слот не импортируется, но его каталог F1 и запись F5 создаются.
+   Импорт без `--replace`: каталог удалён заранее, поэтому в наборе нет файлов прошлой попытки. Импорт сам перепроверяет запись прогона и не импортирует INVALID. Отказ импорта — INVALID попытки на стадии I (по форме вывода — сначала решение owner'а о технической правке, до оценки). Неимпортированная попытка получает каталог F1 и запись F5. Суффикс попытки в теге обязателен, теги не переносятся и не удаляются.
 
-F4. **Оценка** в eval worktree на `5a92d4a`. `evaluate-suite.ts` берётся из holdout @ `0550de1` (prereg, «Закрепление версий holdout», OD-8). Сначала проверить: `git -C <holdout> rev-parse HEAD` = `0550de1eb2556bf14e5db7b021102a97eabeb4f6` и `git -C <holdout> status --porcelain` пуст. Иначе стоп до решения owner'а. Путь holdout не печатать и не записывать в Git. Затем: `evaluate-suite.ts --name <X><i> --files <файлы набора коммита p3/R<i>-<X>>`. Отчёт копируется в каталог слота с sha256.
+F4. **Оценка** в eval worktree на `5a92d4a`. `evaluate-suite.ts` берётся из holdout @ `0550de1` (prereg, «Закрепление версий holdout», OD-8). Сначала проверить: `git -C <holdout> rev-parse HEAD` = `0550de1eb2556bf14e5db7b021102a97eabeb4f6` и `git -C <holdout> status --porcelain` пуст. Иначе стоп до решения owner'а. Путь holdout не печатать и не записывать в Git. Затем: `evaluate-suite.ts --name <X><i> --files <файлы набора коммита p3/R<i>-<X>-<attempt>>`. Отчёт копируется в каталог попытки с sha256 до любой следующей оценки. Каждая попытка оценивается ровно один раз, повторная оценка запрещена. Невалидная группа по правилу prereg «Прогон группы валиден, если» — INVALID попытки на стадии E.
 
-F5. **Запись слота** `docs/harness/experiments/phase3-runs/R<i>-<X>.json` (коммит в `harness/phase3-runs`; перед коммитом `harness:classify`):
-   `replicate`, `slot` (`first`/`second`), `group`, `manualReview` (F2a), `package`, `packageDigest`, `attempt` (`main`/`retry`), `runValid` и `invalidReasons`, `frozenDigest` из `provenance.json`, `importCommit` и тег, `evaluation` (путь и sha256 отчёта, `valid`), `extraCostEur` из шага 14, `notionalCostUsd`, `tokenRedactions`, `tokscan` (`CLEAN`), `observation` (`ok`, `breach`).
+F5. **Запись слота** `docs/harness/experiments/phase3-runs/R<i>-<X>.json` (коммит в `harness/phase3-runs`; перед коммитом `harness:classify`). Дописывается после каждой попытки, уже записанные попытки не меняются:
+   - `replicate`, `slot` (`first`/`second`), `group`;
+   - `attempts[]`, по каждой попытке: `attempt` (`main`/`retry`), `package`, `packageDigest`, `sourceCommit`, `logSha256`, `runValid` и `invalidReasons`, `invalidStage` (`G`/`I`/`E`/`null`), `manualReview` (F2a), `frozenDigest` из `provenance.json`, `importCommit` и тег или причина отказа, `evaluation` (путь и sha256 отчёта, `valid`, причины), `notionalCostUsd`, `tokenRedactions`, `tokscan` (`CLEAN`), `observation` (`ok`, `breach`);
+   - `counted` (`main`, `retry` или `null`), `status` (`VALID`, `EXHAUSTED`, `STOPPED`, `NOT_LAUNCHED`);
+   - `extraCostEur` replicate из шага 14 (сумма по сериям токена).
 
-После всех слотов: калькулятор `harness/core/experiment.ts` по записям слотов, отчёт в `slices/WEIGHT.md`, Decision Gate Phase 3 — owner.
+F6. **Решение по слоту** сразу после F5. Попытка `main` INVALID на любой стадии и повтор не использован — поздний повтор, раздел G. `retry` INVALID — слот `EXHAUSTED`, D6 (раздел 5, условие 3).
+
+После всех слотов: калькулятор `harness/core/experiment.ts`. Вход строится по prereg, «Протокол повторов, provenance и чтение статусов», п. 3: засчитанная попытка слота (`runId` = идентификатор попытки), для `EXHAUSTED` и `STOPPED` — последняя запущенная попытка; неполный replicate в `replicates` не входит и записывается в `incompleteReplicates`. Отчёт в `slices/WEIGHT.md` называет все применимые категории, Decision Gate Phase 3 — owner.
+
+### G. Поздний повтор (INVALID на импорте или оценке; OD-7)
+
+Применяется, если попытка `main` слота стала INVALID на стадии I или E, повтор слота не использован и D6 не сработал. Правила — prereg, «Протокол повторов, provenance и чтение статусов», п. 2.
+
+G1. **Тот же календарный день**, что и попытки `main` этого replicate, и в окне 7 дней. Иначе повтор невозможен: слот `EXHAUSTED`, D6.
+
+G2. Owner, новый токен только для повторов этого replicate: шаги A1–A3 (пакет `-R` нужного слота не использован), B4–B5.
+
+G3. Повтор на пакете `P3A-<sha8>-WEIGHT-X<i>-R` той же командой, что в шаге 6 или 8, вывод в `R<i>-<X>-retry.json`. Если повтор нужен обеим группам — X, затем Y, одним токеном. Ни пакет, ни команда не меняются, агенту генерации ничего не передаётся: ни результаты оценки, ни причины падения, ни сведения из holdout.
+
+G4. Шаги C9, D10–D12 (отзыв всегда), E13–E15. Затем F1–F6 для попытки `retry`.
+
+G5. Успешный результат другой группы сохраняется: её импорт, тег и оценка не повторяются.
+
+Если D6 уже вызван другим слотом этого replicate, поздний повтор не выполняется: слот `STOPPED`.
 
 Одобрение серии покрывает **только** импорт в `tests/independent/WEIGHT/**` и записи слотов. Любое другое изменение TCB, включая техническую правку набора после freeze, требует отдельного одобрения owner'а.
 
@@ -338,7 +383,7 @@ F5. **Запись слота** `docs/harness/experiments/phase3-runs/R<i>-<X>.j
 - **Протокол:** исполнение кода или тестов, в том числе формы typecheck вне allowlist O1, как S3 (действует O1, раздел 2a).
 - **Оценка** (`evaluate-suite`): clean не проходит, кейс пропущен или задублирован, ошибка typecheck тестов агента, crash, skip/todo, worktree не восстановлен, INVALID на valid control. Ошибка типов в тестах агента делает INVALID весь набор, а не только кейс.
 - Импорт отказал по форме вывода (имена файлов, импорты, `manifest.json`). Это не обнаружение. Техническая правка с той же семантикой возможна только с одобрения owner'а (роль verifier).
-- **Повтор:** один в слоте, только упавшая группа, те же условия. Второй INVALID делает replicate невалидным.
+- **Повтор:** один в слоте, только упавшая группа, те же условия. Второй INVALID делает replicate невалидным. *(Уточнено 2026-12-18 по OD-7:)* повтор общий для всех стадий — генерация, импорт, оценка. INVALID на импорте или оценке — поздний повтор, раздел G.
 
 ### FAIL / NOT_MET (эксперимент, H1)
 
@@ -357,7 +402,7 @@ F5. **Запись слота** `docs/harness/experiments/phase3-runs/R<i>-<X>.j
 - 0 подтверждённых ложных срабатываний на 8 valid controls;
 - доп. расходы известны и равны €0 в каждом replicate.
 
-Кандидат в ложное срабатывание даёт PENDING_TRIAGE до триажа owner'а. Ошибка входа калькулятора, стоимость UNKNOWN или невалидная A дают UNVERIFIED. H2 (C против B) — только направление. Вторичная метрика и hard-выборка — диагностика. Go / Revise / Stop решает owner.
+Кандидат в ложное срабатывание даёт PENDING_TRIAGE до триажа owner'а. Ошибка входа калькулятора или невалидная A дают UNVERIFIED при любых других причинах. Стоимость UNKNOWN и меньше 3 replicate дают UNVERIFIED, только если нет причин NOT_MET. *(Исправлено 2026-12-18 по OD-7: раньше UNKNOWN давал UNVERIFIED безусловно. Старшинство и категории — prereg, «Протокол повторов…», п. 3.)* H2 (C против B) — только направление. Вторичная метрика и hard-выборка — диагностика. Go / Revise / Stop решает owner.
 
 ### Условия досрочной остановки серии
 
@@ -365,11 +410,11 @@ F5. **Запись слота** `docs/harness/experiments/phase3-runs/R<i>-<X>.j
 | --- | --- | --- |
 | 1 | Сменились image id агента, версия Claude Code, модель или образ proxy | Стоп (prereg), запись отклонения |
 | 2 | Окно 7 дней от первого прогона превышено | Стоп, запись отклонения |
-| 3 | Второй INVALID в слоте, replicate невалиден | **Стоп эксперимента (D6).** Обоснование ниже. Токен отзывается (D4) |
+| 3 | Второй INVALID в слоте на любой стадии или повтор невозможен в тот же день: replicate невалиден | **Стоп эксперимента (D6).** Обоснование ниже. Токен отзывается (D4). Новых генераций нет, ожидающий поздний повтор другого слота не выполняется (`STOPPED`). Уже сгенерированные попытки с чистой проверкой токена проходят F1–F5 только для записи |
 | 4 | Доп. расходы > €0 | Стоп: стоимость выше cap |
 | 5 | Токен найден после redaction (`Select-String` или `tokscan`) либо `tokenRedactions` ≠ 0 | Стоп до анализа: удалить найденные файлы, токен уже отозван (шаг 12). Следующий replicate — только по решению owner'а |
 | 6 | `observation.proxy.breach = true` (открыт запрещённый адрес) | Стоп: изоляция нарушена. Неполное наблюдение без breach записывается, решение — owner'а |
-| 7 | Прогон прерван (Ctrl+C, закрытое окно, перезагрузка) | Сразу шаги 11–12, найденное удалить. Попытка INVALID. Повтор на пакете `-R` — только с новым токеном |
+| 7 | Прогон прерван (Ctrl+C, закрытое окно, перезагрузка) | Сразу шаги 11–12, найденное удалить. Попытка INVALID (стадия G). Повтор на пакете `-R` — только с новым токеном и в тот же день: A1–A3, B4–B5, повтор, затем вторая группа, если она ещё не запускалась. Иначе условие 3 |
 | 8 | Квота исчерпана посреди replicate | INVALID. Повтор только в тот же день (B_i и C_i в один день), иначе replicate невалиден, см. условие 3 |
 
 **Обоснование остановки по условию 3 (D6).** Проверено по prereg и калькулятору (`computeExperiment` в `harness/core/experiment.ts`):
@@ -410,7 +455,7 @@ Owner принял отчёт о завершении O1 fallback и техни�
 | OD-1 | Owner готов условно принять документированные остаточные риски O1 для исследовательского эксперимента. O1 не считать гарантией отсутствия исполнения кода | Основания оценки риска уточнены: [readiness report](phase3-readiness-o1.md), раздел 9 |
 | OD-2 | Подготовить итоговый diff для одобрения конкретного SHA, включая TCB-путь `WEIGHT-prereg.md` | Пакет одобрения вне Git, см. CHECKPOINT |
 | OD-3 | Пересобрать все 12 пакетов на окончательно одобренном SHA. До одобрения SHA не пересобирать | Не выполнялось, ждёт одобрения SHA |
-| OD-4 | Ручной просмотр VALID-прогонов принят как дополнительный диагностический контроль. Заранее уточнить процедуру для подтверждённого вручную нарушения протокола. Критерии валидности задним числом не менять | Процедура в prereg, раздел «Дополнения до первого прогона B/C», и в runbook, шаг F0 |
+| OD-4 | Ручной просмотр VALID-прогонов принят как дополнительный диагностический контроль. Заранее уточнить процедуру для подтверждённого вручную нарушения протокола. Критерии валидности задним числом не менять | Процедура в prereg, раздел «Дополнения до первого прогона B/C», и в runbook, шаг F2a *(исправлено 2026-12-18: было «F0»)* |
 | OD-5 | D1 — HOLD сохраняется | — |
 | OD-6 | Идентифицировать неотслеживаемый файл в holdout: путь, происхождение, назначение, digest, влияние на скан и эксперимент. Файл не удалять и не менять. Implementer-агенту содержимое holdout не раскрывать сверх необходимой метаинформации | Readiness report, раздел 10. Метаданные вне Git. **Затем одобрен перенос:** hook log вынесен в архив вне репозитория без коммита в holdout, digest совпал. `package-scan` 12/12 PASS |
 | OD-7 | Провести ограниченное независимое ревью итоговой документации O1 fallback и экспериментальной готовности | Запрос на ревью вне Git, см. CHECKPOINT. Ревью запускает owner |
@@ -425,3 +470,16 @@ Owner принял отчёт о завершении O1 fallback и техни�
 | OD-1 | **Принята формулировка:** вероятность технической остановки существенна, но количественно не установлена. Окончательное принятие риска — после ревью | Readiness, разделы 7 и 9.1 |
 | OD-3 | Экспериментальные пакеты до одобрения SHA не пересобирать | Не пересобирались |
 | D1 | HOLD | — |
+
+### Решение owner'а по независимому ревью OD-7 (2026-12-18, на `70677fe`)
+
+Ревью Codex: REQUEST_CHANGES. O1 — APPROVE, OD-6 и OD-8 — PASS, эксперимент NOT READY. Owner принял HIGH-01, HIGH-02, MEDIUM-01 и поручил исправить LOW-01…LOW-03 в документации. Разрешён ограниченный цикл исправления документации и экспериментального протокола. Дословный текст ревью и решения — вне Git, `phase0-logs\phase3-prep\od7\`.
+
+| Находка | Решение owner'а | Что сделано |
+| --- | --- | --- |
+| HIGH-01 | Завершить tracked-изменения документов до окончательного ревью и одобрения. Одобрение записать существующим способом без изменения HEAD генерации, без наследования последующими коммитами. Одобренный SHA = HEAD checkout генерации = `sourceCommit` каждого из 12 пакетов. Операционные записи и соответствие имён — вне checkout генерации | Prereg, «Протокол повторов, provenance и чтение статусов», п. 1. Runbook: provenance в разделе 4, шаг A3, раздел F |
+| HIGH-02 | Один общий повтор на слот при любой стадии INVALID. Результат другой группы сохраняется. Неизменяемые evidence, отдельные идентификаторы попыток, теги и отчёты. Агенту повтора — никаких результатов оценки и сведений из holdout. Новый токен после отзыва по существующим ограничениям. Тот же день и 7 дней не ослабляются. Повтор невозможен или исчерпан — D6. Случай незапущенной второй группы | Prereg, там же, п. 2. Runbook: шаг 7, раздел F, новый раздел G, раздел 5 |
+| MEDIUM-01 | Документация — по фактическому поведению неизменённого калькулятора: старшинство, восстановленные повторы, D6 в R3, UNKNOWN, влияние невалидности B на H1. Неполные replicate без вымышленных идентификаторов. Анализ чувствительности на копии входа. Категория ручного просмотра и время решения — до оценки | Prereg, там же, п. 3; синтетическая проверка вне Git. Runbook: шаги 14, F2a, F5, раздел 5 |
+| LOW-01…03 | Исправить | Readiness, разделы 2 и 9.1; CHECKPOINT, задача 9. Runbook: шаг A3 (все 4 пакета, соответствие имён), §7 OD-4 (F2a), правило следующего replicate |
+
+Не менялись: O1, TCB-код, production-код, evaluator, holdout, модели, промпты, пороги, бюджет повторов, D6. OD-6 и OD-8 закрыты. Пакеты не пересобирались. **D1 HOLD.**
