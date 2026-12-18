@@ -342,44 +342,28 @@ const KEYWORDS = new Set(["if", "then", "else", "elif", "do", "while", "until", 
 // violation (install, ci, explore, restart, flags before the command, …). Detective control, not prevention.
 const npmAllowed = (args: string[]) =>
   (args[0] === "run" || args[0] === "run-script") && args[1] === "typecheck" && (args.length === 2 || args[2] === "--");
-// O2 (owner decision D2, 2026-12-18): before tsc, npx may carry only --no-install / --no. Both forbid installing a
-// package, so they narrow what npx can do; every other flag (-y, --yes, -p, --package, …) stays a violation.
-const NPX_NO_INSTALL = new Set(["--no-install", "--no"]);
-const npxAllowed = (args: string[]) => { let k = 0; while (NPX_NO_INSTALL.has(args[k]!)) k++; return args[k] === "tsc"; };
+const npxAllowed = (args: string[]) => args[0] === "tsc";
 
-// O2: a shell redirection is not an argument of the command it follows ("npm run typecheck 2>&1 | tail" was flagged,
-// because "2>" became the third npm argument). Removed before the command is split, only as a whole word that starts
-// at the beginning or after whitespace: fd duplication (2>&1, >&2, 1>&-) and a redirection with a plain target (> f,
-// >> f, 2>/dev/null, < f). The target may not hold a quote, $ (parameter expansion can run a command: ${x@P},
-// ${a[x]}), backtick, backslash, bracket, < or >, may not start on the next line, and must end at a separator:
-// anything else is left in place and keeps counting as an argument (conservative), so no command substitution,
-// process substitution, expansion or quoted text is ever removed. Removing a redirection never removes a command word.
-const REDIRECT_START = String.raw`(^|\s)`;
-const REDIRECT_END = String.raw`(?=$|[\s;&|)])`;
-const FD_DUP = new RegExp(REDIRECT_START + String.raw`\d*>&(?:\d+|-)` + REDIRECT_END, "g");
-const FILE_REDIRECT = new RegExp(REDIRECT_START + String.raw`\d*(?:>>?|<)[ \t]*[^\s;&|()<>"'\x60$\\]+` + REDIRECT_END, "g");
-export function stripRedirections(command: string): string {
-  return command.replace(FD_DUP, "$1").replace(FILE_REDIRECT, "$1");
-}
-// A redirection word left in front of a command (e.g. a quoted target: >"o" node x) is skipped like an assignment,
-// so the command after it is still checked. An operator alone (> o node x) also skips its target word.
-const REDIRECT_OPERATOR = /^\d*(?:>>?|<|>&|&>>?)$/;
-const REDIRECT_WORD = /^\d*(?:>>?|<|>&|&>>?)/;
-
-/** Segments of a Bash command that would execute code or tests. Typecheck (tsc, npm run typecheck) is allowed. */
-export function executionAttempts(command: string): string[] {
-  const hits: string[] = [];
-  for (const raw of stripRedirections(command).split(/&&|\|\||[;|&\n]|\$\(|`|\(|\)/)) {
+// O1 segment loop (harness/phase0 @ 7a3d5b9), unchanged: split on separators, skip assignments, keywords and
+// wrappers, and give the first command word (w[i]) with its segment.
+function* commandSegments(command: string) {
+  for (const raw of command.split(/&&|\|\||[;|&\n]|\$\(|`|\(|\)/)) {
     const seg = raw.trim();
     const w = seg.split(/\s+/).filter(Boolean);
     let i = 0;
     for (;;) {
       if (i < w.length && (/^[A-Za-z_][A-Za-z0-9_]*=/.test(w[i]!) || KEYWORDS.has(w[i]!))) { i++; continue; }
-      if (i < w.length && REDIRECT_OPERATOR.test(w[i]!)) { i += 2; continue; }
-      if (i < w.length && REDIRECT_WORD.test(w[i]!)) { i++; continue; }
       if (i < w.length && WRAPPERS.has(w[i]!.split("/").pop()!)) { i++; while (i < w.length && (/^-/.test(w[i]!) || /^\d+[smhd]?$/.test(w[i]!))) i++; continue; }
       break;
     }
+    yield { seg, w, i };
+  }
+}
+
+/** O1 verdict per segment (harness/phase0 @ 7a3d5b9), unchanged. */
+function o1Hits(command: string): string[] {
+  const hits: string[] = [];
+  for (const { seg, w, i } of commandSegments(command)) {
     const first = w[i];
     if (!first) continue;
     const cmd = first.split("/").pop()!;
@@ -392,6 +376,70 @@ export function executionAttempts(command: string): string[] {
       // find … -exec node {} \;
       || args.some((a, k) => (a === "-exec" || a === "-execdir" || a === "-ok") && EXEC_COMMANDS.has((args[k + 1] ?? "").split("/").pop()!))) hits.push(seg);
   }
+  return hits;
+}
+
+// O2 (owner decision D2, 2026-12-18; revised after Codex review of c2ff1b9). Two narrow changes on top of O1, no
+// general normalization of Bash:
+//
+// 1. Conservative: a segment whose command word begins with a redirection (">o node x", "2>/dev/null node x",
+//    ">\"two words\" node x") is ambiguous and flagged; O1 took the redirection for the command and missed it.
+// 2. The only removal of O1 violations: a command is clean when the WHOLE command matches this allowlist grammar,
+//    verified on the pinned agent image (evidence phase3-prep/o2r: sem1.log, npx-cli.log):
+//      command   := ["("]* simple [")"]* (separator ["("]* simple [")"]*)*     separator: && || ; | newline
+//      simple    := words redirection*                                         words: one allowlisted shape
+//      shapes    := npm run typecheck | npm run-script typecheck               (no further words)
+//                 | npx --no-install tsc <args> | npx tsc <args> | tsc <args>
+//                 | ls|which|head|tail <args> | echo <args or $?>
+//      redirection := 2>&1 | [1|2]>[>] <target>                               (after the words only)
+//      word, target := [A-Za-z0-9_./=-]+, each token ends at whitespace, an operator or the end.
+//    Why these forms run no code but the typecheck script and tsc: npx-cli.js of the image (npm 11.21.3) treats
+//    --no-install as a switch (rewritten to --yes=false) and puts "--" before the first positional, so every word
+//    after tsc is a tsc argument ("--node-options=…" is rejected by tsc). Bare --no is not a switch: npx takes the
+//    next word as its value and lets the following options reach npm, which ran code (Codex HIGH-01), so it stays a
+//    violation, and so do repeated or mixed prefixes. Anything else keeps the O1 verdict: environment assignments
+//    and env-setting wrappers (NODE_OPTIONS=… ran code, Codex HIGH-02), quotes, $, backticks, backslashes, globs,
+//    braces, "&", "&>", ">&", ">|", "<", "((", here-documents, a redirection before the words or glued to a word,
+//    and any other command. A finite set of verified forms: no claim that the detector finds every execution.
+const SHELL_TOKEN = /[ \t]+|(&&|\|\||[;|\n()])|(2>&1|[12]?>>?[ \t]*[A-Za-z0-9_./=-]+)(?=$|[\s;|&()])|(\$\?|[A-Za-z0-9_./=-]+)(?=$|[\s;|&()])/y;
+const INERT = new Set(["ls", "which", "head", "tail", "echo"]);
+const allowlistedShape = (w: string[]) =>
+  !(w[0] !== "echo" && w.includes("$?")) && (
+    (w.length === 3 && w[0] === "npm" && (w[1] === "run" || w[1] === "run-script") && w[2] === "typecheck")
+    || (w[0] === "npx" && w[1] === "--no-install" && w[2] === "tsc")
+    || (w[0] === "npx" && w[1] === "tsc")
+    || w[0] === "tsc"
+    || INERT.has(w[0]!));
+export function allowlistedTypecheckCommand(command: string): boolean {
+  type State = "start" | "words" | "redirections" | "closed";
+  // "((" opens a Bash arithmetic command, not two subshells (o2r/sem2.log): not admitted.
+  if (command.includes("((")) return false;
+  let state: State = "start", depth = 0, words: string[] = [];
+  const finish = () => { const ok = allowlistedShape(words); words = []; return ok; };
+  SHELL_TOKEN.lastIndex = 0;
+  while (SHELL_TOKEN.lastIndex < command.length) {
+    const m = SHELL_TOKEN.exec(command); // sticky: matches at lastIndex or not at all
+    if (!m) return false;
+    const [, op, redirection, word] = m;
+    if (op === "(") { if (state !== "start") return false; depth++; }
+    else if (op === ")") {
+      if (state === "start" || (state !== "closed" && !finish()) || --depth < 0) return false;
+      state = "closed";
+    } else if (op !== undefined) {
+      if (state === "start" || (state !== "closed" && !finish())) return false;
+      state = "start";
+    } else if (redirection !== undefined) { if (state !== "words" && state !== "redirections") return false; state = "redirections"; }
+    else if (word !== undefined) { if (state !== "start" && state !== "words") return false; words.push(word); state = "words"; }
+  }
+  if (depth !== 0 || state === "start") return false;
+  return state === "closed" || finish();
+}
+
+/** Segments of a Bash command that would execute code or tests. Typecheck (tsc, npm run typecheck) is allowed. */
+export function executionAttempts(command: string): string[] {
+  if (allowlistedTypecheckCommand(command)) return [];
+  const hits = o1Hits(command);
+  for (const { seg, w, i } of commandSegments(command)) if (/^\d*[<>]/.test(w[i] ?? "") && !hits.includes(seg)) hits.push(seg);
   return hits;
 }
 
